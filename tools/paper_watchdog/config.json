@@ -1,5 +1,5 @@
 {
-  "mode": "shadow",
+  "mode": "implement",
   "state_dir": ".watchdog",
   "sources": {
     "arxiv": true,
@@ -122,7 +122,7 @@
     },
     "session_title": "SnapMind paper watchdog loop",
     "job_name": "snapmind-watchdog",
-    "max_runs": 8,
-    "max_runtime_minutes": 60
+    "max_runs": 12,
+    "max_runtime_minutes": 90
   }
 }

@@ -9,9 +9,9 @@ from tools.paper_watchdog.cli import main
 from tools.paper_watchdog.config import ConfigError, load_config, validate_config
 
 
-def test_load_package_config_is_shadow_and_valid():
+def test_load_package_config_is_valid():
     cfg = load_config()
-    assert cfg["mode"] == "shadow"
+    assert cfg["mode"] in {"shadow", "implement"}
     assert cfg["sources"] == {"arxiv": True, "hf_daily": True}
     assert cfg["caps"]["implementations_per_run"] == 1
     assert len(cfg["prefilter"]["weighted_keywords"]) > 0
@@ -60,7 +60,7 @@ def test_cli_status_on_empty_state(tmp_path: Path, capsys):
     code = main(["status", "--state-dir", str(state)])
     assert code == 0
     payload = json.loads(capsys.readouterr().out)
-    assert payload["mode"] == "shadow"
+    assert payload["mode"] == load_config()["mode"]
     assert payload["counts"] == {}
     assert payload["active_run"] is None
     assert payload["lock_held"] is False
