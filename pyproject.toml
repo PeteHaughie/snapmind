@@ -38,10 +38,13 @@ dev = [
     "pytest-asyncio>=1.4.0",
     "datasets>=2.14",
     "tqdm>=4.64",
+    "hypothesis>=6.168.5",
 ]
 
 [tool.pytest.ini_options]
-testpaths = ["snapmind/tests"]
+addopts = "--import-mode=importlib"
+testpaths = ["snapmind/tests", "tools/paper_watchdog/tests"]
+pythonpath = ["."]
 asyncio_mode = "auto"
 markers = ["slow: marks tests as slow (downloads large model weights)"]
 
