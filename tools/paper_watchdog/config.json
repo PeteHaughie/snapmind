@@ -124,5 +124,15 @@
     "job_name": "snapmind-watchdog",
     "max_runs": 12,
     "max_runtime_minutes": 90
+  },
+  "review": {
+    "enabled": true,
+    "delay_minutes": 60,
+    "copilot": true,
+    "max_fix_rounds": 12,
+    "session_title": "SnapMind watchdog PR reviews",
+    "job_name": "snapmind-pr-review",
+    "max_runs": 8,
+    "max_runtime_minutes": 60
   }
 }

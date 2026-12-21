@@ -77,6 +77,39 @@ CREATE TABLE IF NOT EXISTS meta (
 
 CREATE INDEX IF NOT EXISTS idx_papers_status ON papers(status);
 CREATE INDEX IF NOT EXISTS idx_decisions_run ON decisions(run_id);
+
+CREATE TABLE IF NOT EXISTS pr_reviews (
+    pr_number INTEGER PRIMARY KEY,
+    pr_url TEXT,
+    branch TEXT,
+    head_oid TEXT,
+    status TEXT NOT NULL DEFAULT 'watching',
+    copilot_request_oid TEXT,
+    copilot_requested_at TEXT,
+    copilot_request_ok INTEGER,
+    last_checked_at TEXT,
+    last_pass_id TEXT,
+    last_pass_finished_at TEXT,
+    fix_rounds INTEGER NOT NULL DEFAULT 0,
+    needs_human INTEGER NOT NULL DEFAULT 0,
+    note TEXT,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS review_passes (
+    pass_id TEXT PRIMARY KEY,
+    pr_number INTEGER NOT NULL,
+    pr_url TEXT,
+    branch TEXT,
+    head_oid TEXT,
+    status TEXT NOT NULL,
+    outcome TEXT,
+    note TEXT,
+    started_at TEXT NOT NULL,
+    finished_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_review_passes_pr ON review_passes(pr_number, status);
 """
 
 
@@ -326,6 +359,106 @@ class Store:
     def counts(self) -> dict[str, int]:
         rows = self.conn.execute("SELECT status, COUNT(*) AS n FROM papers GROUP BY status").fetchall()
         return {row["status"]: row["n"] for row in rows}
+
+    # ─── PR review tracking ───
+
+    _PR_REVIEW_FIELDS = {
+        "pr_url",
+        "branch",
+        "head_oid",
+        "status",
+        "copilot_request_oid",
+        "copilot_requested_at",
+        "copilot_request_ok",
+        "last_checked_at",
+        "last_pass_id",
+        "last_pass_finished_at",
+        "fix_rounds",
+        "needs_human",
+        "note",
+        "updated_at",
+    }
+
+    def get_pr_review(self, pr_number: int) -> dict[str, Any] | None:
+        row = self.conn.execute("SELECT * FROM pr_reviews WHERE pr_number = ?", (pr_number,)).fetchone()
+        return dict(row) if row else None
+
+    def update_pr_review(self, pr_number: int, now_iso: str, **fields: Any) -> dict[str, Any]:
+        unknown = set(fields) - self._PR_REVIEW_FIELDS
+        if unknown:
+            raise ValueError(f"unknown pr_reviews fields: {sorted(unknown)}")
+        existing = self.get_pr_review(pr_number)
+        if existing is None:
+            self.conn.execute(
+                "INSERT INTO pr_reviews (pr_number, status, updated_at) VALUES (?, 'watching', ?)",
+                (pr_number, now_iso),
+            )
+        values = dict(fields)
+        values["updated_at"] = now_iso
+        assignments = ", ".join(f"{key} = ?" for key in values)
+        self.conn.execute(
+            f"UPDATE pr_reviews SET {assignments} WHERE pr_number = ?",
+            (*values.values(), pr_number),
+        )
+        self.conn.commit()
+        updated = self.get_pr_review(pr_number)
+        assert updated is not None
+        return updated
+
+    def create_review_pass(
+        self,
+        *,
+        pass_id: str,
+        pr_number: int,
+        pr_url: str | None,
+        branch: str | None,
+        head_oid: str | None,
+        started_at: str,
+    ) -> dict[str, Any]:
+        self.conn.execute(
+            """
+            INSERT INTO review_passes (pass_id, pr_number, pr_url, branch, head_oid, status, started_at)
+            VALUES (?, ?, ?, ?, ?, 'active', ?)
+            """,
+            (pass_id, pr_number, pr_url, branch, head_oid, started_at),
+        )
+        self.conn.commit()
+        row = self.conn.execute("SELECT * FROM review_passes WHERE pass_id = ?", (pass_id,)).fetchone()
+        assert row is not None
+        return dict(row)
+
+    def get_review_pass(self, pass_id: str) -> dict[str, Any] | None:
+        row = self.conn.execute("SELECT * FROM review_passes WHERE pass_id = ?", (pass_id,)).fetchone()
+        return dict(row) if row else None
+
+    def active_review_pass(self, pr_number: int | None = None) -> dict[str, Any] | None:
+        if pr_number is None:
+            row = self.conn.execute(
+                "SELECT * FROM review_passes WHERE status = 'active' ORDER BY started_at ASC LIMIT 1"
+            ).fetchone()
+        else:
+            row = self.conn.execute(
+                "SELECT * FROM review_passes WHERE pr_number = ? AND status = 'active' "
+                "ORDER BY started_at DESC LIMIT 1",
+                (pr_number,),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def finish_review_pass(
+        self,
+        pass_id: str,
+        *,
+        finished_at: str,
+        status: str = "finished",
+        outcome: str | None,
+        note: str | None,
+    ) -> dict[str, Any] | None:
+        self.conn.execute(
+            "UPDATE review_passes SET status = ?, outcome = ?, note = ?, finished_at = ? WHERE pass_id = ?",
+            (status, outcome, note, finished_at, pass_id),
+        )
+        self.conn.commit()
+        return self.get_review_pass(pass_id)
 
     # ─── meta ───
 

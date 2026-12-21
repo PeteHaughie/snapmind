@@ -9,10 +9,20 @@ from typing import Any
 
 from . import service
 from .config import ConfigError, load_config
+from .github import GitHubError
 from .hardware import probe_hardware
 from .loop import LoopError, dispatch_loop, loop_postrun, loop_verify
 from .models import parse_dt
 from .opencode_api import OpenCodeError
+from .reviews import (
+    ReviewError,
+    dispatch_reviews,
+    review_pass_complete,
+    review_postrun,
+    review_request_copilot,
+    review_thread_reply,
+    review_verify,
+)
 from .service import BLOCKED_REASONS, COMPLETE_STATUSES, DECIDE_STATUSES, DECISION_REASONS, WatchdogError
 from .sources import SourceError
 
@@ -95,6 +105,51 @@ def build_parser() -> argparse.ArgumentParser:
     _common(p_postrun)
     p_postrun.add_argument("--run", dest="run_id", required=True)
 
+    p_dispatch_reviews = sub.add_parser(
+        "dispatch-reviews",
+        help="Hourly PR review check: request Copilot review, detect feedback, and dispatch a review-fix loop pass.",
+    )
+    _common(p_dispatch_reviews)
+    p_dispatch_reviews.add_argument("--pr", type=int, help="Only consider this PR number.")
+    p_dispatch_reviews.add_argument(
+        "--force",
+        action="store_true",
+        help="Manual override: ignore the review delay window (still respects max_fix_rounds/needs_human).",
+    )
+    p_dispatch_reviews.add_argument("--verify-timeout", type=float, default=5.0)
+
+    p_review_complete = sub.add_parser(
+        "review-pass-complete", help="Close the active review-fix pass (host loop stops)."
+    )
+    _common(p_review_complete)
+    p_review_complete.add_argument("--pr", type=int, required=True)
+    p_review_complete.add_argument("--pass", dest="pass_id", required=True)
+    p_review_complete.add_argument("--outcome", choices=("fixed", "blocked"), required=True)
+    p_review_complete.add_argument("--note")
+
+    p_review_verify = sub.add_parser("review-verify", help="Review loop verify hook: exits 0 once the pass is closed.")
+    _common(p_review_verify)
+    p_review_verify.add_argument("--pr", type=int, required=True)
+    p_review_verify.add_argument("--pass", dest="pass_id", required=True)
+
+    p_review_postrun = sub.add_parser(
+        "review-postrun", help="Review loop post-run hook: writes stop file once pass closes."
+    )
+    _common(p_review_postrun)
+    p_review_postrun.add_argument("--pr", type=int, required=True)
+    p_review_postrun.add_argument("--pass", dest="pass_id", required=True)
+
+    p_review_copilot = sub.add_parser(
+        "review-request-copilot", help="Request or re-request GitHub Copilot review on a PR."
+    )
+    _common(p_review_copilot)
+    p_review_copilot.add_argument("--pr", type=int, required=True)
+
+    p_review_reply = sub.add_parser("review-thread-reply", help="Reply to a review thread and resolve it.")
+    _common(p_review_reply)
+    p_review_reply.add_argument("--thread-id", required=True)
+    p_review_reply.add_argument("--body", required=True)
+
     return parser
 
 
@@ -156,10 +211,39 @@ def main(argv: list[str] | None = None) -> int:
             return 0 if check["ok"] else 1
         elif command == "loop-postrun":
             result = loop_postrun(cfg, args.run_id, now=now, state_dir=state_dir)
+        elif command == "dispatch-reviews":
+            result = dispatch_reviews(
+                cfg,
+                now=now,
+                state_dir=state_dir,
+                pr_filter=args.pr,
+                ignore_delay=args.force,
+                verify_timeout=args.verify_timeout,
+            )
+        elif command == "review-pass-complete":
+            result = review_pass_complete(
+                cfg,
+                args.pr,
+                args.pass_id,
+                outcome=args.outcome,
+                note=args.note,
+                now=now,
+                state_dir=state_dir,
+            )
+        elif command == "review-verify":
+            check = review_verify(cfg, args.pr, args.pass_id, state_dir=state_dir)
+            print(check["message"])
+            return 0 if check["ok"] else 1
+        elif command == "review-postrun":
+            result = review_postrun(cfg, args.pr, args.pass_id, now=now, state_dir=state_dir)
+        elif command == "review-request-copilot":
+            result = review_request_copilot(cfg, args.pr)
+        elif command == "review-thread-reply":
+            result = review_thread_reply(cfg, args.thread_id, args.body)
         else:  # pragma: no cover - argparse restricts commands
             parser.error(f"unknown command {command!r}")
             return 2
-    except (WatchdogError, LoopError, OpenCodeError, SourceError, ConfigError) as exc:
+    except (WatchdogError, LoopError, ReviewError, OpenCodeError, GitHubError, SourceError, ConfigError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     _json_print(result)

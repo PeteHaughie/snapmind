@@ -1,7 +1,8 @@
 # Paper Watchdog
 
 Watches for new transformer-inference papers, triages them, and — when enabled —
-implements the single most feasible one as a tested draft PR.
+implements the single most feasible one as a tested ready-for-review PR, then
+follows review feedback hourly until all issues are closed.
 
 The watchdog is three layers:
 
@@ -15,20 +16,24 @@ The watchdog is three layers:
 3. **Watchdog agent** (`.opencode/agents/paper-watchdog.md` + `RUNBOOK.md`) —
    reads abstracts/full texts, applies the feasibility gate, records decisions,
    and in `implement` mode implements/tests at most one paper in an isolated
-   worktree and opens a draft PR.
+   worktree and opens a ready-for-review PR. The hourly review follow-up then
+   addresses reviewer/Copilot feedback until issues are closed.
 
 ## Current setup
 
 | Setting | Value |
 |---|---|
-| Automation | `snapmind-paper-watchdog` (`aut_298a4bbdd001U4SuEe0DQTf4HB`) |
+| Automation | `snapmind-paper-watchdog` (`aut_298a4bbdd001U4SuEe0DQTf4HB`) — paper discovery/implementation |
 | Schedule | Mon/Wed/Fri 08:00 `Europe/Berlin` |
 | First due | 2026-12-23 08:00 CET (check `automation.list` for the current next run) |
 | Dispatch | Shell action runs `dispatch-loop`; starts an OpenCode Loop job only if candidates exist |
-| Mode | `shadow` — triage only, no code changes, no branches, no PRs |
+| Mode | `implement` — one feasible paper per run becomes a ready-for-review PR |
 | Loop session | Dedicated persistent session titled `SnapMind paper watchdog loop` |
 | Loop agent / model | `paper-watchdog` / `opencode/deepseek-v4.1-flash` (variant `default`) |
-| Loop bounds | 8 turns, 60 min runtime, plus host stop-file verification |
+| Loop bounds | 12 turns, 90 min runtime, plus host stop-file verification |
+| Review automation | `snapmind-watchdog-pr-reviews` (`aut_29950182f001Cq07BOVLHNPydN`) — hourly `dispatch-reviews` check for open `watchdog/*` PRs |
+| Review session | Dedicated persistent session titled `SnapMind watchdog PR reviews` |
+| Review policy | Copilot review requested when available; fixes start after a 60 min delay; repeats hourly until issues are closed/approved or marked `needs_human` after 12 passes |
 | Sources | arXiv API (cs.CL, cs.LG + search terms) and HF Daily Papers |
 | Scope | all SnapMind plugin points; new extension points need an ADR |
 | Caps | 20 candidates triaged, 2 full texts, 1 implementation, 2 repair attempts, 60 min, 180 min lock TTL |
@@ -69,6 +74,36 @@ The plugin's session state lives under `.opencode/opencode-loop/` and is
 gitignored; loop prompts, progress checklists, and `DONE` markers are under
 `.watchdog/loops/` (also gitignored).
 
+## PR review follow-up
+
+Watchdog PRs are opened **ready for review** (never as drafts) and have Copilot
+code review requested when available. An hourly automation
+(`snapmind-watchdog-pr-reviews`, cron `15 * * * *` `Europe/Berlin`) runs
+`dispatch-reviews`:
+
+1. It checks open `watchdog/*` PRs. A PR is eligible for review feedback once
+   `review.delay_minutes` (default 60) has elapsed since it was opened or since
+   the previous review-fix pass finished.
+2. If there is no review on the current head yet, it requests Copilot review
+   (if available) and waits.
+3. When there are unresolved review threads, changes requested, or failing
+   checks, it starts a bounded OpenCode Loop **review-fix pass** in the
+   dedicated `SnapMind watchdog PR reviews` session. The prompt lists every open
+   thread with its id, path, author, comment, and URL.
+4. The agent fixes each finding in the PR's existing worktree, runs the gates,
+   pushes to the same `watchdog/<slug>` branch, replies to and resolves every
+   thread, re-requests Copilot review if available, and closes the pass with
+   `review-pass-complete`.
+5. Host hooks `review-verify` / `review-postrun` stop the pass loop when the
+   pass closes. The next hourly check looks again after the delay; it keeps
+   going until the PR is approved or has no unresolved issues on the current
+   head, or marks it `needs_human` after `review.max_fix_rounds` passes or a
+   blocked pass. A human always merges.
+
+Review state lives in `.watchdog/state.sqlite` (`pr_reviews`, `review_passes`),
+per-pass prompts/progress/stop markers under `.watchdog/reviews/<pr>/<pass>/`,
+and the latest summary in `.watchdog/latest-review-digest.md`.
+
 ## Run manually
 
 From the repository root:
@@ -86,6 +121,15 @@ uv run python -m tools.paper_watchdog dispatch-loop
 # Loop host hooks (run by the plugin as verify/postrun commands)
 uv run python -m tools.paper_watchdog loop-verify --run <run-id>
 uv run python -m tools.paper_watchdog loop-postrun --run <run-id>
+
+# Hourly review follow-up (also run by the review automation)
+uv run python -m tools.paper_watchdog dispatch-reviews
+uv run python -m tools.paper_watchdog dispatch-reviews --pr 1 --force   # manual immediate pass
+uv run python -m tools.paper_watchdog review-verify --pr 1 --pass <pass-id>
+uv run python -m tools.paper_watchdog review-postrun --pr 1 --pass <pass-id>
+uv run python -m tools.paper_watchdog review-pass-complete --pr 1 --pass <pass-id> --outcome fixed --note "..."
+uv run python -m tools.paper_watchdog review-request-copilot --pr 1
+uv run python -m tools.paper_watchdog review-thread-reply --thread-id <id> --body "Fixed in <commit>: ..."
 
 # Record triage decisions
 uv run python -m tools.paper_watchdog decide <arxiv-id> --status proposed --reason implement-now --note "..."
@@ -118,7 +162,7 @@ Output is JSON. The human-readable digest is at `.watchdog/latest-digest.md`
 | `queued` | Passed prefilter, waiting for triage; re-offered up to the run cap |
 | `proposed` | Triage passed with `implement-now`; waiting for an implementation slot |
 | `in_progress` | Claimed in an `implement`-mode run |
-| `implemented` | Branch/draft PR created (PR optional only if push failed) |
+| `implemented` | Branch/ready-for-review PR created (PR optional only if push failed) |
 | `blocked` | Attempted but a gate failed or was abandoned |
 | `deferred` | Feasible but blocked for now (training, hardware, detail, value) |
 | `rejected` | Out of scope, duplicate, low value, etc.; terminal unless reopened |
@@ -140,8 +184,9 @@ After reviewing a few shadow-mode runs:
    generated prompt switches to implementation rules.
 3. Watch the first few PRs closely. The agent works only in
    `../SnapMind-watchdog-<slug>` worktrees on `watchdog/<slug>` branches, opens
-   **draft** PRs, and is configured/runbook-instructed never to merge or push to
-   `main`.
+   **ready-for-review** PRs, requests Copilot review when available, and is
+   configured/runbook-instructed never to merge or push to `main`. The hourly
+   review check handles feedback until issues are closed.
 
 To return to triage-only, set `"mode": "shadow"` again.
 
@@ -175,6 +220,10 @@ All settings live in `tools/paper_watchdog/config.json`:
 - `caps` — candidates/full texts/implementations/repair attempts/minutes/lock
   TTL. Raising `candidates_per_run` triages more per run; raising
   `full_texts_per_run` spends more reading time.
+- `review` — `enabled`, `delay_minutes` (default 60), `copilot` (request Copilot
+  when available), `max_fix_rounds` (default 12, then `needs_human`),
+  `session_title`, `job_name`, `max_runs`, `max_runtime_minutes`.
+  The review session uses the agent/model from `loop`.
 - `loop` — `enabled`, `agent`, `model` (`provider_id`, `model_id`, optional
   `variant`), `session_title`, `job_name`, `max_runs`, `max_runtime_minutes`.
   Change `model` to pin a different model for loop turns; the dedicated session

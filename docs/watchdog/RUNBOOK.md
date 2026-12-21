@@ -15,7 +15,7 @@ shell command from the repository root unless a step says to enter a worktree.
   nothing happened.
 - **Mode comes from the watcher output.** In `shadow` mode you only triage and
   record decisions. In `implement` mode you may implement the one best feasible
-  paper as a draft PR.
+  paper as a ready-for-review PR.
 - **No invented evidence.** Do not claim a test passed, a speedup, or a paper
   result unless you ran it or read it. Distinguish paper claims from measured
   results.
@@ -262,9 +262,19 @@ If everything passes:
 
 ```bash
 git push -u origin watchdog/<short-slug>
-gh pr create --draft --base main --head watchdog/<short-slug> \
+gh pr create --base main --head watchdog/<short-slug> \
   --title "watchdog: <short title> (<arxiv-id>)" \
   --body-file <pr-body-file>
+```
+
+Do **not** pass `--draft`: every watchdog PR is opened ready for review so
+Copilot and human reviewers can see it immediately. Capture the PR URL/number,
+then request Copilot code review if available (the helper reports
+`{"ok": false, ...}` when Copilot is unavailable; record that as a warning and
+continue — a human review still applies):
+
+```bash
+uv run python -m tools.paper_watchdog review-request-copilot --pr <number>
 ```
 
 The PR body is a Markdown file you create in the worktree (do not commit it)
@@ -278,6 +288,8 @@ with:
 - Deviations/limitations and known risks
 - `experimental — needs human review; not validated at scale`
 - The watchdog run id
+- Review status: opened ready for review; Copilot review requested (or why not
+  available); the hourly review check will follow up on feedback
 
 Then record completion from the **main repo root**:
 
@@ -322,6 +334,73 @@ runs `loop-verify` (now passing) and `loop-postrun` (which creates the host-owne
 `DONE` stop file). Do not call `finish` before the assignment is genuinely
 complete or blocked; on intermediate turns, end with the run still active and a
 clear update in `PROGRESS.md`.
+
+## 5. Review-fix passes (hourly review follow-up)
+
+Every watchdog PR stays under review after the main run closes. A separate
+hourly automation runs `dispatch-reviews`. It looks at open `watchdog/*` PRs
+that are at least `review.delay_minutes` (default 60) old, or at least that long
+since the previous review-fix pass finished:
+
+- It requests Copilot code review on a new head commit when Copilot is available.
+- It waits while a requested review is pending.
+- When there are **unresolved review threads, changes requested, or failing
+  checks**, and no review pass is already active, it starts a bounded OpenCode
+  Loop **review-fix pass** in the dedicated `SnapMind watchdog PR reviews`
+  session. Your prompt names the PR, branch, pass id, progress file, and every
+  open thread (thread id, path, author, comment, URL).
+- Once no issues remain on the current head (or the PR is approved), it records
+  `issues_closed_awaiting_merge` / `approved_awaiting_merge`. After
+  `review.max_fix_rounds` attempts, or if a pass is closed as blocked, it marks
+  the PR `needs_human` so a human takes over. A human always merges; never merge.
+
+When you receive a review-fix pass prompt:
+
+1. Read the prompt and `.watchdog/reviews/<pr>/<pass>/PROGRESS.md`. Do **not**
+   run the main `poll` or `finish`, and do not touch the stop file
+   `.watchdog/reviews/<pr>/<pass>/DONE` (the host owns it).
+2. Work in the existing worktree for the PR branch on the **same branch**
+   (`watchdog/<slug>`). If no local worktree exists, create one from the branch
+   as described in the prompt. Do not open a new PR or branch; never push to
+   `main`, force-push, or merge.
+3. For every open thread in the prompt, verify the finding against the code.
+   - Real defect: fix it, add or update tests, commit and push the fix to the
+     PR branch.
+   - False positive: write a concise evidence-backed rationale; no code change
+     is needed.
+   Then reply to and resolve the thread using the helper (use the thread id from
+   the prompt):
+
+   ```bash
+   uv run python -m tools.paper_watchdog review-thread-reply \
+     --thread-id <thread-id> \
+     --body "Fixed in <commit>: <what changed>. Tests: <evidence>"
+   ```
+
+   Never resolve a thread without a reply explaining the fix or rationale. If a
+   thread cannot be resolved, leave it open and close the pass as `blocked`.
+4. Run the verification gates from the worktree:
+   `uv run pytest snapmind/tests -q`, `uv run pytest tools/paper_watchdog/tests -q`,
+   `uv run ruff check`, and
+   `uv run mypy snapmind tools/paper_watchdog --exclude 'tools/paper_watchdog/tests'`.
+   Record exact results in the progress file and PR description if behavior or
+   limitations changed, then commit and push the branch (no force push).
+5. Re-request Copilot review if available:
+   `uv run python -m tools.paper_watchdog review-request-copilot --pr <number>`.
+   If it returns `ok: false`, note that in the progress file; a human review
+   still applies.
+6. Update the pass progress file, then close the pass from the repo root:
+
+   ```bash
+   uv run python -m tools.paper_watchdog review-pass-complete \
+     --pr <number> --pass <pass-id> --outcome fixed --note "short evidence summary"
+   ```
+
+   Use `--outcome blocked --note "<reason>"` only when a finding is genuinely
+   blocked; that marks the PR `needs_human`. After the turn, Loop runs
+   `review-verify` / `review-postrun`; the pass closes and the review loop stops.
+   The next hourly check looks again after the delay and starts another pass if
+   any issues remain (for example, a new Copilot review after your push).
 
 Your final message should be a compact report:
 

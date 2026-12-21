@@ -262,23 +262,25 @@ def _load_session_record(path: Path) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None
 
 
-def _ensure_session(
+def ensure_loop_session(
     api: OpenCodeAPI,
     sdir: Path,
-    loop_cfg: dict[str, Any],
     project_root: Path,
-    model_ref: dict[str, Any] | None,
     *,
+    agent: str,
+    model_ref: dict[str, Any] | None,
+    session_title: str,
+    record_path: Path,
     now_iso: str,
 ) -> str:
-    record_path = sdir / "loop_session.json"
+    """Reuse the recorded persistent session, or create one pinned to agent/model/directory."""
     record = _load_session_record(record_path)
     if record:
         sid = record.get("session_id")
         if (
             isinstance(sid, str)
             and record.get("directory") == str(project_root)
-            and record.get("agent") == loop_cfg["agent"]
+            and record.get("agent") == agent
             and record.get("model") == model_ref
         ):
             existing = api.get_session(sid)
@@ -294,15 +296,15 @@ def _ensure_session(
         if isinstance(sid, str):
             return sid
     session_id = api.create_session(
-        title=loop_cfg["session_title"],
-        agent=loop_cfg["agent"],
+        title=session_title,
+        agent=agent,
         directory=project_root,
         model=model_ref,
     )
     record = {
         "session_id": session_id,
-        "title": loop_cfg["session_title"],
-        "agent": loop_cfg["agent"],
+        "title": session_title,
+        "agent": agent,
         "model": model_ref,
         "directory": str(project_root),
         "created_at": now_iso,
@@ -424,7 +426,16 @@ def dispatch_loop(
     api_client = api or OpenCodeAPI()
     model_ref = _model_ref(loop_cfg)
     try:
-        session_id = _ensure_session(api_client, sdir, loop_cfg, root, model_ref, now_iso=now_iso)
+        session_id = ensure_loop_session(
+            api_client,
+            sdir,
+            root,
+            agent=loop_cfg["agent"],
+            model_ref=model_ref,
+            session_title=loop_cfg["session_title"],
+            record_path=sdir / "loop_session.json",
+            now_iso=now_iso,
+        )
         try:
             api_client.run_command(session_id, "loop-clear", "", directory=root)
         except OpenCodeError as exc:

@@ -43,6 +43,16 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "max_runs": 8,
         "max_runtime_minutes": 60,
     },
+    "review": {
+        "enabled": True,
+        "delay_minutes": 60,
+        "copilot": True,
+        "max_fix_rounds": 12,
+        "session_title": "SnapMind watchdog PR reviews",
+        "job_name": "snapmind-pr-review",
+        "max_runs": 8,
+        "max_runtime_minutes": 60,
+    },
 }
 
 VALID_MODES = {"shadow", "implement"}
@@ -122,3 +132,17 @@ def validate_config(cfg: dict[str, Any]) -> None:
             for key in ("provider_id", "model_id"):
                 if not isinstance(model.get(key), str) or not model.get(key, "").strip():
                     raise ConfigError(f"loop.model.{key} must be a non-empty string")
+    review = cfg.get("review")
+    if review is not None:
+        if not isinstance(review, dict):
+            raise ConfigError("review must be an object")
+        for key in ("enabled", "copilot"):
+            if not isinstance(review.get(key, False), bool):
+                raise ConfigError(f"review.{key} must be a boolean")
+        for key in ("delay_minutes", "max_fix_rounds", "max_runs", "max_runtime_minutes"):
+            value = review.get(key)
+            if not isinstance(value, int) or value <= 0:
+                raise ConfigError(f"review.{key} must be a positive integer, got {value!r}")
+        for key in ("session_title", "job_name"):
+            if not isinstance(review.get(key), str) or not review.get(key, "").strip():
+                raise ConfigError(f"review.{key} must be a non-empty string")
