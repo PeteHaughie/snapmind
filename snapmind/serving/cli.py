@@ -11,6 +11,7 @@ import snapmind.models.llama  # noqa: F401
 import snapmind.models.mistral  # noqa: F401
 from snapmind.core.architecture import ARCHITECTURE
 from snapmind.core.config import ModelConfig
+from snapmind.models.base import BaseModelABC
 
 
 def _get_model_names() -> list[str]:
@@ -18,10 +19,10 @@ def _get_model_names() -> list[str]:
 
 
 # ANCHOR: build_model
-def build_model(model_name: str, device: str = "auto") -> tuple[nn.Module, ModelConfig]:
+def build_model(model_name: str, device: str = "auto") -> tuple[BaseModelABC, ModelConfig]:
     arch = ARCHITECTURE.get(model_name)
     cfg = ModelConfig(**arch.default_config)
-    model: nn.Module = arch.model_cls(cfg)
+    model: BaseModelABC = arch.model_cls(cfg)
 
     import torch
 

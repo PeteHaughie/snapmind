@@ -119,7 +119,7 @@ class TieredPagedKVCache(KVCacheABC):
 
     def score_and_repage(
         self,
-        scores: dict[int, float],
+        scores: dict[int, float | torch.Tensor],
         threshold: float = 0.5,
     ) -> None:
         sink = 0

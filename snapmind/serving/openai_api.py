@@ -4,7 +4,6 @@ import time
 import uuid
 from collections.abc import AsyncGenerator
 
-import torch.nn as nn
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict
@@ -17,6 +16,7 @@ import snapmind.tokenizer.hf  # noqa: F401
 from snapmind.core.config import ModelConfig
 from snapmind.core.registry import SAMPLER, TOKENIZER
 from snapmind.engine.generate import GenerateEngine
+from snapmind.models.base import BaseModelABC
 from snapmind.sampling.mirostat import MirostatSampler
 
 
@@ -75,7 +75,7 @@ def resolve_sampler(req: ChatRequest) -> tuple:
 
 
 # ANCHOR: create_app
-def create_app(model: nn.Module, config: ModelConfig, model_name: str) -> FastAPI:
+def create_app(model: BaseModelABC, config: ModelConfig, model_name: str) -> FastAPI:
     app = FastAPI(title="snapmind", version="0.1.0")
     tok = TOKENIZER.create("hf", model_name=model_name)
 

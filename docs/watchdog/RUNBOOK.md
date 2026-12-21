@@ -216,14 +216,10 @@ Run from the worktree root and record the exact results:
 uv run pytest snapmind/tests -q
 uv run pytest tools/paper_watchdog/tests -q
 uv run ruff check
-uv run mypy --explicit-package-bases snapmind tools/paper_watchdog --exclude 'tools/paper_watchdog/tests'
+uv run mypy snapmind tools/paper_watchdog --exclude 'tools/paper_watchdog/tests'
 ```
 
-Mypy has three known pre-existing errors on `main` (in
-`snapmind/layers/indexer/lookahead.py`, `snapmind/serving/openai_api.py`, and
-`snapmind/serving/cli.py`). The mypy gate passes when those are the only errors
-and your added/changed files introduce none. Mention the baseline in the PR
-body.
+All four commands should pass cleanly.
 
 For algorithm-level work, also run a small deterministic benchmark (memory
 bytes, decode latency, or equivalence on a tiny model) on the available device

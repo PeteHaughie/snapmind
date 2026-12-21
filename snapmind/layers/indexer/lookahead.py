@@ -53,11 +53,11 @@ class LookaheadSparseIndexer(nn.Module, IndexerABC):
         self,
         hidden_states: dict[int, torch.Tensor],
         chunk_ids: list[int],
-    ) -> dict[int, torch.Tensor]:
+    ) -> dict[int, float | torch.Tensor]:
         if not self._initialized or not chunk_ids:
             return {cid: torch.tensor(0.5) for cid in chunk_ids}
 
-        scores: dict[int, torch.Tensor] = {}
+        scores: dict[int, float | torch.Tensor] = {}
 
         available_layers = [lid for lid in self.indexer_layers if lid in hidden_states]
         if not available_layers:
