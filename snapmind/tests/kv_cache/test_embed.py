@@ -138,6 +138,23 @@ class TestEmbedKVTransformMath:
         back = _rerotate_keys(derot, cos, sin)
         assert torch.allclose(back, keys, atol=1e-6)
 
+    def test_rope_derotate_rerotate_roundtrip_with_rounded_tables(self):
+        g = torch.Generator().manual_seed(4)
+        H, S, d = 2, 6, 8
+        keys = torch.randn(H, S, d, generator=g)
+        angles = torch.randn(S, d // 2, generator=g)
+        # Simulate a BF16-rounded table that violates cos^2 + sin^2 = 1.
+        cos_half = angles.cos().to(torch.bfloat16).to(torch.float32) * 1.07
+        sin_half = angles.sin().to(torch.bfloat16).to(torch.float32) * 0.93
+        cos = torch.cat([cos_half, cos_half], dim=-1)
+        sin = torch.cat([sin_half, sin_half], dim=-1)
+        assert not torch.allclose(cos * cos + sin * sin, torch.ones_like(cos), atol=1e-3)
+
+        rotated = _rerotate_keys(keys, cos, sin)
+        assert torch.allclose(_derotate_keys(rotated, cos, sin), keys, atol=1e-5)
+        derotated = _derotate_keys(keys, cos, sin)
+        assert torch.allclose(_rerotate_keys(derotated, cos, sin), keys, atol=1e-5)
+
     def test_klt_basis_orthonormal_and_variance_ordered(self):
         codec, caches = fitted_codec()
         basis = codec._bases["k"]
@@ -318,6 +335,51 @@ class TestEmbedKVEncodeDecode:
                 decoded[layer]["k"][:, :, : codec.config.sink_tokens, :],
                 cache[layer]["k"][:, :, : codec.config.sink_tokens, :],
             )
+
+    def test_stream_snapshots_config_against_caller_mutation(self, codec_stream):
+        codec, cache, stream = codec_stream
+        before = codec.decode(stream)
+        assert stream.config is not codec.config
+        codec.config.base_step = 2.0**-2
+        codec.config.recency_band_weights = (1.0, 1.0)
+        after = codec.decode(stream)
+        for layer in cache:
+            for c in ("k", "v"):
+                assert torch.equal(before[layer][c], after[layer][c])
+
+    def test_encode_detaches_stored_unit_tensors(self):
+        codec, _ = fitted_codec()
+        cache = make_cache(41)
+        for layer in cache:
+            for c in ("k", "v"):
+                cache[layer][c] = cache[layer][c].requires_grad_(True)
+        stream = codec.encode(cache)
+        assert stream.units
+        for unit in stream.units:
+            assert not unit.sigma.requires_grad
+            assert unit.sigma.grad_fn is None
+            assert not unit.signs.requires_grad
+
+    def test_float32_saturated_alpha_produces_finite_rates(self):
+        # On the float32/MPS work path, exp(-T/sigma) and the 1-1e-12 clamp can
+        # round alpha to exactly 1; significance rates must stay finite.
+        codec = EmbedKVCodec(tiny_config(base_step=2.0**-30, max_planes=32))
+        z = torch.tensor(
+            [[1.0, -0.5, 0.25, 0.75], [0.1, -0.2, 0.3, -0.4]], dtype=torch.float32
+        )
+        unit = codec._encode_unit(
+            z,
+            tensor_type="k",
+            kind="body",
+            g=0,
+            band=0,
+            recency_weight=1.0,
+        )
+        assert unit.bmax > 0
+        for r in unit.plane_rates:
+            assert torch.isfinite(torch.tensor(r))
+        for r in unit.cum_rates:
+            assert torch.isfinite(torch.tensor(r))
 
     def test_sensitivity_weights_change_rate_allocation(self):
         weights = {"0:k": 8.0, "0:v": 0.5, "1:k": 1.0, "1:v": 2.0}

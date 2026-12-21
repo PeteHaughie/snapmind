@@ -15,6 +15,7 @@ production entropy coder.
 """
 from __future__ import annotations
 
+import copy
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -55,8 +56,14 @@ def _rotate_half(x: torch.Tensor) -> torch.Tensor:
 
 
 def _derotate_keys(keys: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor) -> torch.Tensor:
-    """Undo rotate-half RoPE on keys shaped ``(..., S, d)`` with cos/sin ``(S, d)``."""
-    return keys * cos - _rotate_half(keys) * sin
+    """Undo rotate-half RoPE on keys shaped ``(..., S, d)`` with cos/sin ``(S, d)``.
+
+    Rounded (e.g. BF16) cos/sin tables need not satisfy ``cos^2 + sin^2 = 1``,
+    so the adjoined rotation is divided by that squared norm to be an exact
+    inverse of :func:`_rerotate_keys` for the same table.
+    """
+    norm2 = (cos * cos + sin * sin).clamp_min(1e-12)
+    return (keys * cos - _rotate_half(keys) * sin) / norm2
 
 
 def _rerotate_keys(keys: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor) -> torch.Tensor:
@@ -140,7 +147,9 @@ class EmbedKVStream:
         had_batch: bool,
         original_dtypes: dict[tuple[int, str], torch.dtype],
     ) -> None:
-        self.config = config
+        # Snapshot the configuration so later edits to the caller's config object
+        # cannot change decode-time parameters of an existing stream.
+        self.config = copy.deepcopy(config)
         self.layer_keys = layer_keys
         self.H = H
         self.d = d
@@ -504,6 +513,9 @@ class EmbedKVCodec(KVCodecABC):
     ) -> EmbedKVUnit:
         cfg = self.config
         delta0 = float(cfg.base_step)
+        # Offline encoding must not retain the source forward graph in the
+        # stored unit tensors (e.g. the quantized scale).
+        z = z.detach()
         abs_z = z.abs()
         m = torch.floor(abs_z / delta0).to(torch.int64)
         signs = torch.where(z < 0, torch.full_like(z, -1.0), torch.ones_like(z))
@@ -546,7 +558,9 @@ class EmbedKVCodec(KVCodecABC):
             already = (m >> (b + 1)) > 0
             bit = ((m >> b) & 1).bool()
 
-            p_sig = (alpha - alpha * alpha) / (1.0 - alpha * alpha)
+            # alpha*(1-alpha)/(1-alpha^2) == alpha/(1+alpha); the latter avoids
+            # 0/0 when a float32 alpha rounds to 1.
+            p_sig = alpha / (1.0 + alpha)
             p_sig = torch.clamp(p_sig, min=tiny, max=1.0 - tiny)
             rate_not = torch.where(bit, -torch.log2(p_sig), -torch.log2(1.0 - p_sig))
             rate_not = rate_not + bit.to(z.dtype)  # sign costs 1 bit when significant
