@@ -565,32 +565,29 @@ class EmbedKVCodec(KVCodecABC):
         cum_rates = [0.0]
         distortions = [d0]
         one = torch.tensor(1.0, device=z.device, dtype=z.dtype)
-        tiny = 1e-12
+        ln2 = math.log(2.0)
         for idx in range(n_planes_total):
             b = bmax - idx
             T = float(2.0**b) * delta0
-            alpha = torch.clamp(torch.exp(-T / sigma_q), min=tiny, max=1.0 - tiny)
+            u = T / sigma_q
+            # Compute -log2 probabilities directly in the log domain so sparse
+            # units with tiny alpha keep their true (large) analytic model cost
+            # instead of being truncated by a probability floor.
+            alpha = torch.exp(-u)
+            log2_1p_alpha = torch.log1p(alpha) / ln2
+            log2_inv_alpha = u / ln2
             already = (m >> (b + 1)) > 0
-            bit = ((m >> b) & 1).bool()
+            bit_f = ((m >> b) & 1).to(z.dtype)
 
-            # alpha*(1-alpha)/(1-alpha^2) == alpha/(1+alpha); the latter avoids
-            # 0/0 when a float32 alpha rounds to 1.
-            p_sig = alpha / (1.0 + alpha)
-            p_sig = torch.clamp(p_sig, min=tiny, max=1.0 - tiny)
-            rate_not = torch.where(bit, -torch.log2(p_sig), -torch.log2(1.0 - p_sig))
-            rate_not = rate_not + bit.to(z.dtype)  # sign costs 1 bit when significant
-
-            p_zero = torch.clamp(1.0 / (1.0 + alpha), min=tiny, max=1.0 - tiny)
-            p_one = torch.clamp(alpha / (1.0 + alpha), min=tiny, max=1.0 - tiny)
-            rate_already = torch.where(bit, -torch.log2(p_one), -torch.log2(p_zero))
-            rate_coeff = torch.where(already, rate_already, rate_not)
+            rate_bit = log2_1p_alpha + bit_f * log2_inv_alpha
+            rate_not = rate_bit + bit_f  # sign costs 1 bit when significant
+            rate_coeff = torch.where(already, rate_bit, rate_not)
             rate_plane = float(rate_coeff.sum().item())
             plane_rates.append(rate_plane)
             cum_rates.append(cum_rates[-1] + rate_plane)
 
             q = m >> b
             qf = q.to(z.dtype)
-            u = T / sigma_q
             delta = sigma_q * (one - u / torch.expm1(u))
             delta = torch.clamp(delta, min=0.0, max=T / 2.0)
             mag = qf * T + delta.unsqueeze(0)

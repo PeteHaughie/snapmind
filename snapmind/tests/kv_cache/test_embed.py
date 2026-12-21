@@ -428,6 +428,27 @@ class TestEmbedKVEncodeDecode:
         for r in unit.cum_rates:
             assert torch.isfinite(torch.tensor(r))
 
+    def test_sparse_unit_significance_rate_uses_log_domain_model(self):
+        import math
+
+        codec = EmbedKVCodec(tiny_config(base_step=2.0**-10, max_planes=20))
+        z = torch.zeros(128, 1, dtype=torch.float64)
+        z[0, 0] = 32.0
+        unit = codec._encode_unit(
+            z,
+            tensor_type="k",
+            kind="body",
+            g=0,
+            band=0,
+            recency_weight=1.0,
+        )
+        # sigma_q = 0.25, top-plane T = 32 -> u = 128, alpha = exp(-128).
+        # Significant bit + sign costs 128/ln2 + 1 model bits (plus a
+        # vanishing log2(1 + alpha) term); no 1e-12 probability floor.
+        expected = 128.0 / math.log(2.0) + 1.0
+        assert unit.plane_rates[0] == pytest.approx(expected, rel=1e-9, abs=1e-3)
+        assert unit.plane_rates[0] > 185.0
+
     def test_sensitivity_weights_change_rate_allocation(self):
         weights = {"0:k": 8.0, "0:v": 0.5, "1:k": 1.0, "1:v": 2.0}
         cfg = tiny_config(sensitivity_weights=weights, sensitivity_gamma=0.5, normalize_sensitivity=True)
