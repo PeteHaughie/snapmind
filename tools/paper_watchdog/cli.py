@@ -10,7 +10,9 @@ from typing import Any
 from . import service
 from .config import ConfigError, load_config
 from .hardware import probe_hardware
+from .loop import LoopError, dispatch_loop, loop_postrun, loop_verify
 from .models import parse_dt
+from .opencode_api import OpenCodeError
 from .service import BLOCKED_REASONS, COMPLETE_STATUSES, DECIDE_STATUSES, DECISION_REASONS, WatchdogError
 from .sources import SourceError
 
@@ -73,6 +75,26 @@ def build_parser() -> argparse.ArgumentParser:
     p_hw = sub.add_parser("hardware", help="Probe and print available hardware.")
     _common(p_hw)
 
+    p_dispatch = sub.add_parser(
+        "dispatch-loop",
+        help="Poll, and if a run is active start an OpenCode Loop job in the persistent watchdog session.",
+    )
+    _common(p_dispatch)
+    p_dispatch.add_argument(
+        "--verify-timeout",
+        type=float,
+        default=5.0,
+        help="Seconds to wait for the Loop job state shard to confirm registration.",
+    )
+
+    p_verify = sub.add_parser("loop-verify", help="Loop verify hook: exits 0 once the ledger run is closed.")
+    _common(p_verify)
+    p_verify.add_argument("--run", dest="run_id", required=True)
+
+    p_postrun = sub.add_parser("loop-postrun", help="Loop post-run hook: writes the stop file once the run is closed.")
+    _common(p_postrun)
+    p_postrun.add_argument("--run", dest="run_id", required=True)
+
     return parser
 
 
@@ -126,10 +148,18 @@ def main(argv: list[str] | None = None) -> int:
             result = service.status(cfg, state_dir=state_dir)
         elif command == "hardware":
             result = probe_hardware()
+        elif command == "dispatch-loop":
+            result = dispatch_loop(cfg, now=now, state_dir=state_dir, verify_timeout=args.verify_timeout)
+        elif command == "loop-verify":
+            check = loop_verify(cfg, args.run_id, state_dir=state_dir)
+            print(check["message"])
+            return 0 if check["ok"] else 1
+        elif command == "loop-postrun":
+            result = loop_postrun(cfg, args.run_id, now=now, state_dir=state_dir)
         else:  # pragma: no cover - argparse restricts commands
             parser.error(f"unknown command {command!r}")
             return 2
-    except (WatchdogError, SourceError, ConfigError) as exc:
+    except (WatchdogError, LoopError, OpenCodeError, SourceError, ConfigError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     _json_print(result)

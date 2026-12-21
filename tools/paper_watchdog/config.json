@@ -111,5 +111,18 @@
   "http": {
     "timeout_seconds": 30,
     "retries": 2
+  },
+  "loop": {
+    "enabled": true,
+    "agent": "paper-watchdog",
+    "model": {
+      "provider_id": "opencode",
+      "model_id": "deepseek-v4.1-flash",
+      "variant": "default"
+    },
+    "session_title": "SnapMind paper watchdog loop",
+    "job_name": "snapmind-watchdog",
+    "max_runs": 8,
+    "max_runtime_minutes": 60
   }
 }

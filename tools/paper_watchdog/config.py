@@ -34,6 +34,15 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "lock_ttl_minutes": 180,
     },
     "http": {"timeout_seconds": 30, "retries": 2},
+    "loop": {
+        "enabled": True,
+        "agent": "paper-watchdog",
+        "model": {"provider_id": "opencode", "model_id": "deepseek-v4.1-flash", "variant": "default"},
+        "session_title": "SnapMind paper watchdog loop",
+        "job_name": "snapmind-watchdog",
+        "max_runs": 8,
+        "max_runtime_minutes": 60,
+    },
 }
 
 VALID_MODES = {"shadow", "implement"}
@@ -93,3 +102,23 @@ def validate_config(cfg: dict[str, Any]) -> None:
             raise ConfigError(f"caps.{key} must be a positive integer, got {value!r}")
     if cfg.get("state_dir") in (None, ""):
         raise ConfigError("state_dir must be non-empty")
+    loop = cfg.get("loop")
+    if loop is not None:
+        if not isinstance(loop, dict):
+            raise ConfigError("loop must be an object")
+        if not isinstance(loop.get("enabled", True), bool):
+            raise ConfigError("loop.enabled must be a boolean")
+        for key in ("agent", "session_title", "job_name"):
+            if not isinstance(loop.get(key), str) or not loop.get(key, "").strip():
+                raise ConfigError(f"loop.{key} must be a non-empty string")
+        for key in ("max_runs", "max_runtime_minutes"):
+            value = loop.get(key)
+            if not isinstance(value, int) or value <= 0:
+                raise ConfigError(f"loop.{key} must be a positive integer, got {value!r}")
+        model = loop.get("model")
+        if model is not None:
+            if not isinstance(model, dict):
+                raise ConfigError("loop.model must be an object or null")
+            for key in ("provider_id", "model_id"):
+                if not isinstance(model.get(key), str) or not model.get(key, "").strip():
+                    raise ConfigError(f"loop.model.{key} must be a non-empty string")

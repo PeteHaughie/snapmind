@@ -3,13 +3,16 @@
 Watches for new transformer-inference papers, triages them, and — when enabled —
 implements the single most feasible one as a tested draft PR.
 
-The watchdog is two layers:
+The watchdog is three layers:
 
 1. **Deterministic watcher** (`tools/paper_watchdog/`) — fetches sources, dedupes
    by canonical arXiv ID, applies a weighted relevance prefilter, enforces run
    caps and locking, probes hardware, and keeps a SQLite ledger. It never calls
    an LLM and never edits code.
-2. **Watchdog agent** (`.opencode/agents/paper-watchdog.md` + `RUNBOOK.md`) —
+2. **Loop dispatcher** (`dispatch-loop` + `loop-verify` / `loop-postrun` hooks)
+   — polls, and when a run has candidates starts a bounded OpenCode Loop job in
+   a dedicated persistent session pinned to the watchdog agent and model.
+3. **Watchdog agent** (`.opencode/agents/paper-watchdog.md` + `RUNBOOK.md`) —
    reads abstracts/full texts, applies the feasibility gate, records decisions,
    and in `implement` mode implements/tests at most one paper in an isolated
    worktree and opens a draft PR.
@@ -21,7 +24,11 @@ The watchdog is two layers:
 | Automation | `snapmind-paper-watchdog` (`aut_298a4bbdd001U4SuEe0DQTf4HB`) |
 | Schedule | Mon/Wed/Fri 08:00 `Europe/Berlin` |
 | First due | 2026-12-23 08:00 CET (check `automation.list` for the current next run) |
+| Dispatch | Shell action runs `dispatch-loop`; starts an OpenCode Loop job only if candidates exist |
 | Mode | `shadow` — triage only, no code changes, no branches, no PRs |
+| Loop session | Dedicated persistent session titled `SnapMind paper watchdog loop` |
+| Loop agent / model | `paper-watchdog` / `opencode/deepseek-v4.1-flash` (variant `default`) |
+| Loop bounds | 8 turns, 60 min runtime, plus host stop-file verification |
 | Sources | arXiv API (cs.CL, cs.LG + search terms) and HF Daily Papers |
 | Scope | all SnapMind plugin points; new extension points need an ADR |
 | Caps | 20 candidates triaged, 2 full texts, 1 implementation, 2 repair attempts, 60 min, 180 min lock TTL |
@@ -30,7 +37,37 @@ The automation lives in the OpenCode service, not in git. Check it with
 `automation.list` / pause it with `automation.pause` (id above). It only runs
 while the OpenCode background service is available; missed slots move to the
 next scheduled slot, and per-source watermarks with 12h overlap pick up the gap
-on the next successful poll.
+on the next successful poll. The loop requires the `@bybrawe/opencode-loop`
+plugin already configured in the global OpenCode config.
+
+## How the loop works
+
+1. At the scheduled slot the automation runs
+   `uv run python -m tools.paper_watchdog dispatch-loop`.
+2. `dispatch-loop` runs `poll`. If no candidates (or all sources fail), the run
+   is already closed and **no loop job or model turn is started**.
+3. If a run is active, it writes per-run `.watchdog/loops/<run_id>/PROMPT.md`
+   and `PROGRESS.md`, ensures the persistent loop session exists, and sends the
+   `/loop` command to it through the local OpenCode API with:
+   - `--stop-file .watchdog/loops/<run_id>/DONE` (host-owned)
+   - `--verify ... loop-verify --run <run_id>`
+   - `--postrun ... loop-postrun --run <run_id>`
+   - `--max-runs 8 --max-runtime 60m`, `--prompt-file ...`, `--progress-file ...`
+   - `--ask-never --no-overlap`
+4. The agent works one turn at a time in the same session. When a turn ends
+   before the assignment is complete, the ledger run is still active:
+   `loop-verify` exits non-zero (so Loop continues with a failure note) and
+   `loop-postrun` does not create `DONE`, so Loop sends a continuation turn.
+5. As soon as the agent calls `finish` (or `finish --failed`), `loop-verify`
+   passes and `loop-postrun` creates `DONE`. Loop sees the stop file on the next
+   scheduling check and pauses the job. Nothing loops after the assignment is
+   closed, and the per-job `max-runs` / `max-runtime` bounds stop a stuck run.
+6. The next scheduled dispatch clears old jobs in the dedicated session and
+   replaces them with the new run's job.
+
+The plugin's session state lives under `.opencode/opencode-loop/` and is
+gitignored; loop prompts, progress checklists, and `DONE` markers are under
+`.watchdog/loops/` (also gitignored).
 
 ## Run manually
 
@@ -42,6 +79,13 @@ uv run python -m tools.paper_watchdog status
 
 # Fetch, prefilter, and open a run (prints JSON with candidates)
 uv run python -m tools.paper_watchdog poll
+
+# Scheduled entry point: poll, and if candidates exist start an OpenCode Loop job
+uv run python -m tools.paper_watchdog dispatch-loop
+
+# Loop host hooks (run by the plugin as verify/postrun commands)
+uv run python -m tools.paper_watchdog loop-verify --run <run-id>
+uv run python -m tools.paper_watchdog loop-postrun --run <run-id>
 
 # Record triage decisions
 uv run python -m tools.paper_watchdog decide <arxiv-id> --status proposed --reason implement-now --note "..."
@@ -92,8 +136,8 @@ created from `main`, so they need `docs/watchdog/RUNBOOK.md` and
 After reviewing a few shadow-mode runs:
 
 1. Edit `tools/paper_watchdog/config.json`: set `"mode": "implement"`.
-2. Keep the same automation (its prompt says the watcher's reported mode
-   controls behavior) or pause/re-create it.
+2. Keep the same automation; the dispatcher reads the mode from config and the
+   generated prompt switches to implementation rules.
 3. Watch the first few PRs closely. The agent works only in
    `../SnapMind-watchdog-<slug>` worktrees on `watchdog/<slug>` branches, opens
    **draft** PRs, and is configured/runbook-instructed never to merge or push to
@@ -131,16 +175,23 @@ All settings live in `tools/paper_watchdog/config.json`:
 - `caps` — candidates/full texts/implementations/repair attempts/minutes/lock
   TTL. Raising `candidates_per_run` triages more per run; raising
   `full_texts_per_run` spends more reading time.
+- `loop` — `enabled`, `agent`, `model` (`provider_id`, `model_id`, optional
+  `variant`), `session_title`, `job_name`, `max_runs`, `max_runtime_minutes`.
+  Change `model` to pin a different model for loop turns; the dedicated session
+  is recreated automatically when the configured model changes. Keep
+  `max_runtime_minutes` below `caps.lock_ttl_minutes` so a stuck run is
+  recoverable at the next poll.
 
 Runbook rules and the agent prompt are in `docs/watchdog/RUNBOOK.md` and
 `.opencode/agents/paper-watchdog.md`.
 
 ## Files
 
-- `tools/paper_watchdog/` — watcher package, config, and tests
+- `tools/paper_watchdog/` — watcher package, loop dispatcher, OpenCode API client, config, and tests
 - `docs/watchdog/RUNBOOK.md` — agent procedure (source of truth)
-- `.opencode/agents/paper-watchdog.md` — agent profile and hard permission denies
-- `.watchdog/` — local ledger, lock, and digests (gitignored)
+- `.opencode/agents/paper-watchdog.md` — agent profile (`mode: all`) and hard permission denies
+- `.watchdog/` — local ledger, lock, loop prompts/progress/stop markers, and digests (gitignored)
+- `.opencode/opencode-loop/` — OpenCode Loop runtime state (gitignored)
 
 ## Tests
 

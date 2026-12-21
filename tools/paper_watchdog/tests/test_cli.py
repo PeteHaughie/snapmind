@@ -41,6 +41,18 @@ def test_validate_config_rejects_bad_caps():
     cfg["sources"]["unknown"] = True
     with pytest.raises(ConfigError, match="Unknown sources"):
         validate_config(cfg)
+    cfg = load_config()
+    cfg["loop"]["max_runs"] = 0
+    with pytest.raises(ConfigError, match="loop.max_runs"):
+        validate_config(cfg)
+    cfg = load_config()
+    cfg["loop"]["agent"] = ""
+    with pytest.raises(ConfigError, match="loop.agent"):
+        validate_config(cfg)
+    cfg = load_config()
+    cfg["loop"]["model"] = {"provider_id": "opencode", "model_id": ""}
+    with pytest.raises(ConfigError, match="loop.model.model_id"):
+        validate_config(cfg)
 
 
 def test_cli_status_on_empty_state(tmp_path: Path, capsys):

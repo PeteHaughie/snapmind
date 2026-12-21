@@ -20,7 +20,33 @@ shell command from the repository root unless a step says to enter a worktree.
   result unless you ran it or read it. Distinguish paper claims from measured
   results.
 
-## 0. Start the run
+## 0. Start or continue the run
+
+### Loop-driven runs (scheduled automations)
+
+Scheduled runs use OpenCode Loop. The dispatcher has already run `poll`, so an
+**active run exists** and your prompt points at
+`.watchdog/loops/<run_id>/PROGRESS.md` and `PROMPT.md`.
+
+- Do **not** run `poll`; it will fail because the run lock is held. Do not run
+  `poll --force`.
+- Run `uv run python -m tools.paper_watchdog status` to see the active `run_id`,
+  mode, ledger counts, and whether a paper is in progress.
+- Read `PROGRESS.md` and `PROMPT.md`, then continue from the first unfinished
+  checklist item. Each loop turn is a continuation in the same session; do not
+  restart work already recorded in the ledger or on the watchdog branch.
+- Before ending a turn, update `PROGRESS.md` (tick completed items, record the
+  next step or blocker) and leave the ledger consistent.
+- Call `finish` (or `finish --failed`) exactly once when the assignment is
+  complete or truly blocked. Loop's host-side hooks run after each turn:
+  `loop-verify` reports the run still active until `finish` is called, and
+  `loop-postrun` writes the `DONE` stop file only once the ledger run has
+  closed. Never create, modify, or delete that stop file yourself.
+- The loop is bounded by `loop.max_runs` turns and `loop.max_runtime_minutes`
+  from `tools/paper_watchdog/config.json`. If you hit a hard blocker, record it
+  and close the run rather than burning turns.
+
+### Manual or one-shot runs
 
 ```bash
 uv run python -m tools.paper_watchdog poll
@@ -290,6 +316,12 @@ Use `finish --failed --note "reason"` only when the run itself could not
 complete (e.g. unrecoverable tooling failure). `finish` releases the lock, marks
 any still-`in_progress` paper as blocked, and writes the digest to
 `.watchdog/latest-digest.md` and `.watchdog/digests/<run-id>.md`.
+
+In a loop-driven run, `finish` is what lets the loop stop: after the turn, Loop
+runs `loop-verify` (now passing) and `loop-postrun` (which creates the host-owned
+`DONE` stop file). Do not call `finish` before the assignment is genuinely
+complete or blocked; on intermediate turns, end with the run still active and a
+clear update in `PROGRESS.md`.
 
 Your final message should be a compact report:
 
