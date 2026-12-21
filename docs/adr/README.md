@@ -13,6 +13,7 @@ This directory documents every significant architectural decision for snapmind.
 | 005 | [Engine Pipeline Design](005-engine-pipeline.md) | Accepted |
 | 006 | [Llama Model Implementation](006-llama-model-implementation.md) | Accepted |
 | 007 | [Registry-Native OpenAI API Server](007-openai-api-server.md) | Proposed |
+| 008 | [KV Codec Extension Point](008-kv-codec-extension-point.md) | Proposed |
 
 ## Template
 
