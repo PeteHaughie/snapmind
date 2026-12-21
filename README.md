@@ -10,12 +10,12 @@ snapmind is the opposite: **everything is a plugin**. Want to test a sentence-le
 
 ## Status
 
-Phase 4 complete (serving + polish). Lookahead Sparse Attention (FlashMemory-style) implemented and trained. 386 tests (including 49 property-based), clean lint + type check.
+Phase 4 complete (serving + polish). Lookahead Sparse Attention (FlashMemory-style) implemented and trained. EmbedKV embedded KV-cache codec (experimental) added. 419 tests (including 49 property-based), clean lint + type check.
 
 ## Features
 
 - **Pure Python** — no compiled extensions required. PyTorch-powered.
-- **Pluggable everything** — attention (SDPA, GQA, MLA), KV cache (naive, sliding window, paged), positional encoding (learned, RoPE, none), normalization (LayerNorm, RMSNorm), activation (GELU, SiLU), sampler (greedy, temperature, top-p, top-k, mirostat), tokenizer (HF). All via string-key registries.
+- **Pluggable everything** — attention (SDPA, GQA, MLA), KV cache (naive, sliding window, paged, tiered, embed_kv codec), positional encoding (learned, RoPE, none), normalization (LayerNorm, RMSNorm), activation (GELU, SiLU), sampler (greedy, temperature, top-p, top-k, mirostat), tokenizer (HF). All via string-key registries.
 - **Per-file model architectures** — one file per model family (`llama.py`, `gpt2.py`, `mistral.py`).
 - **Real model weights** — load from safetensors and PyTorch state dicts.
 - **Async-native API** — streaming generation out of the box. OpenAI-compatible server dispatches samplers via registry (ADR 007).
@@ -23,6 +23,7 @@ Phase 4 complete (serving + polish). Lookahead Sparse Attention (FlashMemory-sty
 - **Paged KV cache** — block-based allocation with eviction, pure Python reimplementation of PagedAttention.
 - **MLA attention** — DeepSeek-style MultiHeadLatentAttention with compressed KV cache.
 - **Tiered KV cache** — fixed-size GPU pool with CPU backing, chunk-based eviction, sink+window pinning.
+- **EmbedKV codec (experimental)** — registry-based offline KV codec (`KV_CODEC`, key `embed_kv`): cross-layer KLT + token DCT + sensitivity/recency weights + embedded RD-slope-ordered bit planes with prefix decode.
 - **Lookahead Sparse Indexer** — dual-encoder neural memory indexer (FlashMemory-style) with decoupled training on PG-19; sigmoid-gated matching scores for KV chunk selection.
 - **Property-based tests** — 49 hypothesis tests fuzzing samplers, config, registry, attention masks, and KV cache invariants.
 - **Benchmark corpus** — standardised prompt corpus and runner for KV cache performance measurement (TTFT, decode throughput, memory).

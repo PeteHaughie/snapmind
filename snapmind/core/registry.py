@@ -99,6 +99,8 @@ ACTIVATION: Registry = Registry("activation", expected_type=object)
 """Registry for :class:`~snapmind.layers.activation.base.ActivationABC` subclasses."""
 KV_CACHE: Registry = Registry("kv_cache", expected_type=object)
 """Registry for :class:`~snapmind.kv_cache.base.KVCacheABC` subclasses."""
+KV_CODEC: Registry = Registry("kv_codec", expected_type=object)
+"""Registry for :class:`~snapmind.kv_cache.base.KVCodecABC` subclasses."""
 TOKENIZER: Registry = Registry("tokenizer", expected_type=object)
 """Registry for :class:`~snapmind.tokenizer.base.TokenizerABC` subclasses."""
 SAMPLER: Registry = Registry("sampler", expected_type=object)
@@ -119,6 +121,7 @@ __all__ = [
     "PE",
     "ACTIVATION",
     "KV_CACHE",
+    "KV_CODEC",
     "TOKENIZER",
     "SAMPLER",
     "LOADER",
