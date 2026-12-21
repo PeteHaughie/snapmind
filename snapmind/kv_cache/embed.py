@@ -165,6 +165,11 @@ class EmbedKVStream:
         self.units = units
         self.segments = segments
         self.base_bits = float(base_bits)
+        # Shared cumulative payload+header bit costs so prefix queries and
+        # budget selection use the exact same floating-point accumulation.
+        self._cum_bits: list[float] = [self.base_bits]
+        for seg in self.segments:
+            self._cum_bits.append(self._cum_bits[-1] + seg.rate_bits + self.HEADER_BITS)
         self.n_elements = int(n_elements)
         self.sink_k = sink_k
         self.sink_v = sink_v
@@ -176,7 +181,17 @@ class EmbedKVStream:
     def prefix_bits(self, n_segments: int) -> float:
         """Total stream bits for the first *n_segments* segments (incl. side info/headers)."""
         k = max(0, min(int(n_segments), len(self.segments)))
-        return self.base_bits + sum(seg.rate_bits + self.HEADER_BITS for seg in self.segments[:k])
+        return self._cum_bits[k]
+
+    def max_segments_for_bits(self, budget_bits: float) -> int:
+        """Longest segment prefix whose cumulative bit cost fits *budget_bits*."""
+        tol = 1e-9 * max(1.0, abs(budget_bits))
+        limit = float(budget_bits) + tol
+        k = 0
+        max_k = len(self._cum_bits) - 1
+        while k < max_k and self._cum_bits[k + 1] <= limit:
+            k += 1
+        return k
 
     def prefix_rate_bpe(self, n_segments: int) -> float:
         """Rate in bits per KV element for the first *n_segments* segments."""
@@ -826,15 +841,7 @@ class EmbedKVCodec(KVCodecABC):
             k = min(int(n_segments), len(stream.segments))
         elif rate_bpe is not None:
             budget = float(rate_bpe) * stream.n_elements
-            total = stream.base_bits
-            k = 0
-            while k < len(stream.segments):
-                nxt = total + stream.segments[k].rate_bits + stream.HEADER_BITS
-                if nxt <= budget + 1e-9:
-                    total = nxt
-                    k += 1
-                else:
-                    break
+            k = stream.max_segments_for_bits(budget)
         else:
             k = len(stream.segments)
 

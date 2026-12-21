@@ -4,9 +4,11 @@ import torch
 from snapmind.core.config import EmbedKVConfig
 from snapmind.kv_cache.embed import (
     EmbedKVCodec,
+    EmbedKVSegment,
     EmbedKVStream,
     _band_for_frequency,
     _derotate_keys,
+    _Layout,
     _rerotate_keys,
     dct_matrix,
 )
@@ -283,6 +285,51 @@ class TestEmbedKVEncodeDecode:
         for layer in cache:
             for c in ("k", "v"):
                 assert torch.equal(zero[layer][c], base[layer][c])
+
+    def test_exact_prefix_rate_selects_that_prefix_with_many_segments(self):
+        n = 10000
+        segments = [
+            EmbedKVSegment(
+                unit_idx=0,
+                start_plane=i,
+                end_plane=i + 1,
+                rate_bits=0.1,
+                distortion_reduction=1.0,
+                slope=1.0,
+            )
+            for i in range(n)
+        ]
+        stream = EmbedKVStream(
+            config=tiny_config(),
+            layer_keys=[0],
+            H=1,
+            d=1,
+            S=1,
+            L=1,
+            G=1,
+            work_dtype=torch.float64,
+            device=torch.device("cpu"),
+            means={},
+            bases={},
+            tensor_weights={},
+            layout=_Layout(0, 0, 0, 0, 0, [], {}, {}),
+            units=[],
+            segments=segments,
+            base_bits=37.5,
+            n_elements=4096,
+            sink_k={},
+            sink_v={},
+            rope_cos=None,
+            rope_sin=None,
+            had_batch=False,
+            original_dtypes={},
+        )
+        for k in (0, 1, 500, 5000, 7777, n):
+            budget = stream.prefix_rate_bpe(k) * stream.n_elements
+            assert stream.max_segments_for_bits(budget) == k
+        # A budget just below the next segment's cost must not select it.
+        full_budget = stream.prefix_bits(5000)
+        assert stream.max_segments_for_bits(full_budget - 1e-3) == 4999
 
     def test_invalid_decode_arguments(self, codec_stream):
         codec, _, stream = codec_stream
