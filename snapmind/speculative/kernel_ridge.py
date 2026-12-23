@@ -399,8 +399,10 @@ class JITDrafter(DrafterABC):
         else:
             keep = min(len(pair_tokens), self.accepted_quota)
         start = len(pair_tokens) - keep
-        Z_fit = Z[start:]
-        T_fit = T[start:]
+        # Clone so the regressor does not retain storage for discarded prompt
+        # pairs when fit() runs on matching device/dtype (a no-op .to()).
+        Z_fit = Z[start:].clone()
+        T_fit = T[start:].clone()
         kept_tokens = pair_tokens[start:]
 
         self._embedding_matrix = emb

@@ -335,6 +335,51 @@ class TestSpeculativeGeneration:
         assert len(out) == 8
         assert all(0 <= t < 32 for t in out)
 
+    def test_prefill_tensors_released_and_last_hidden_isolated(self, monkeypatch):
+        import weakref
+
+        import snapmind.speculative.engine as engine_module
+
+        model, cfg = make_tiny_gpt2(vocab=32)
+        prompt = [1, 2, 3, 4]
+        refs = []
+        info = {}
+        orig_fwd = engine_module.forward_with_hidden
+
+        def wrapped_fwd(model_arg, tokens, kv_cache=None, position_ids=None):
+            logits, hidden = orig_fwd(model_arg, tokens, kv_cache, position_ids)
+            if not refs:
+                refs.extend([weakref.ref(logits), weakref.ref(hidden)])
+                info["row_bytes"] = hidden.element_size() * cfg.d_model
+            else:
+                info["prefill_alive"] = [r() is not None for r in refs]
+            return logits, hidden
+
+        orig_draft = engine_module.draft_chain
+        seen_storage = []
+
+        def wrapped_draft(
+            drafter, parent_features, first_token, max_tokens, head, temperature=0.0, generator=None
+        ):
+            seen_storage.append(parent_features.untyped_storage().nbytes())
+            return orig_draft(
+                drafter,
+                parent_features,
+                first_token,
+                max_tokens,
+                head,
+                temperature=temperature,
+                generator=generator,
+            )
+
+        monkeypatch.setattr(engine_module, "forward_with_hidden", wrapped_fwd)
+        monkeypatch.setattr(engine_module, "draft_chain", wrapped_draft)
+        drafter = JITDrafter(cfg.d_model, JITDrafterConfig(draft_length=2), device="cpu")
+        speculative_generate_tokens(model, prompt, 4, drafter, temperature=0.0, max_draft_len=2)
+        assert info["prefill_alive"] == [False, False]
+        assert seen_storage
+        assert all(nbytes == info["row_bytes"] for nbytes in seen_storage)
+
     def test_draft_chain_shapes_and_greedy_choice(self):
         model, cfg = make_tiny_gpt2(vocab=32)
         prompt = [1, 2, 3, 4]

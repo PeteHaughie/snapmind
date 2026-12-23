@@ -239,8 +239,11 @@ def speculative_generate_tokens(
         prefill_logits, prefill_hidden = forward_with_hidden(model, prompt_tensor, kv_cache)
 
     calibrate(prefill_hidden[0], prompt_ids, embed.weight.detach())
-    last_hidden = prefill_hidden[0, -1, :]
     next_token = sample_token(prefill_logits[0, -1, :], temperature, generator)
+    # Detach the final feature from the full prompt storage and release the
+    # prefill logits/hidden tensors before decoding starts.
+    last_hidden = prefill_hidden[0, -1, :].detach().clone()
+    del prefill_logits, prefill_hidden
     seq_len = len(prompt_ids)
     drafter_config = cast(Any, getattr(drafter, "config", None))
     default_draft_len = int(getattr(drafter_config, "draft_length", 6)) if drafter_config is not None else 6
@@ -317,7 +320,8 @@ def speculative_generate_tokens(
 
         new_seq_len = seq_len + 1 + accepted
         rollback_kv_cache(kv_cache, pre_lengths, accepted, window_sizes)
-        last_hidden = verify_hidden[0, accepted, :]
+        last_hidden = verify_hidden[0, accepted, :].detach().clone()
+        del verify_logits, verify_hidden, accepted_pairs, rejected_pairs
         seq_len = new_seq_len
         next_token = corrected
 

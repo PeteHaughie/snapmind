@@ -261,6 +261,16 @@ class TestJITDrafterCalibration:
         assert d.n_pairs == 2
         assert torch.allclose(d.regressor.T, hidden[-2:], atol=1e-12)
 
+    def test_calibration_storage_bounded_by_accepted_quota(self):
+        hidden, tokens, emb = make_prompt(n=20, h=4, seed=33)
+        d = JITDrafter(4, JITDrafterConfig(budget=4, accepted_quota=2), device="cpu")
+        d.calibrate_prompt(hidden, tokens, emb)
+        Z = d.regressor.Z
+        T = d.regressor.T
+        assert Z.shape == (2, 8)
+        assert Z.untyped_storage().nbytes() == Z.numel() * Z.element_size()
+        assert T.untyped_storage().nbytes() == T.numel() * T.element_size()
+
     def test_predict_features_matches_direct_dual_formula(self):
         hidden, tokens, emb = make_prompt(n=6, h=5, seed=12)
         d = JITDrafter(5, JITDrafterConfig(budget=8, accepted_quota=4), device="cpu")
