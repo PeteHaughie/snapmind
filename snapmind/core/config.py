@@ -144,4 +144,39 @@ class EngineConfig:
 
 
 # ENDANCHOR: EngineConfig
+
+
+# ANCHOR: JITDrafterConfig
+@dataclass
+class JITDrafterConfig:
+    """Configuration for the Just-in-Time (JIT) kernel-ridge speculative drafter.
+
+    Mirrors the paper's hyperparameters (arXiv:2612.35758, Sec. 6.1):
+    ridge coefficient lambda, pair budget omega (default 2 * hidden size),
+    draft depth gamma, and prompt-calibrated token scale beta / kernel
+    bandwidth sigma^2 / amplitude alpha.  Any calibration field left ``None``
+    is computed from the prompt and embedding table (as in the paper).
+    """
+
+    ridge_lambda: float = 100.0
+    """Ridge regularization lambda (paper: 100)."""
+    budget: int | None = None
+    """Maximum number of retained training pairs omega; None means 2 * hidden_size."""
+    accepted_quota: int | None = None
+    """Maximum accepted-queue pairs; None means floor(omega * accepted_quota_fraction)."""
+    accepted_quota_fraction: float = 0.5
+    """Accepted-pair share of the budget (paper: s_accepted <= omega / 2)."""
+    draft_length: int = 6
+    """Number of draft tokens per speculative step (paper evaluates gamma in {4, 6, 8})."""
+    token_scale: float | None = None
+    """Token embedding scale beta; None computes it from prompt features and embeddings."""
+    bandwidth_sq: float | None = None
+    """Gaussian bandwidth sigma^2; None computes it from the prompt input pairs."""
+    kernel_amplitude: float | None = None
+    """Gaussian kernel amplitude alpha; None computes it from the prompt input pairs."""
+    use_rejected_pairs: bool = True
+    """Include rejected tree edges as training pairs (paper ablation: two queues)."""
+
+
+# ENDANCHOR: JITDrafterConfig
 # ─── ENDSECTION: Config ─────────────────────────────────

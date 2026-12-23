@@ -16,6 +16,28 @@ def create_causal_mask(seq_len: int, device=None) -> torch.Tensor:
 # ENDANCHOR: create_causal_mask
 
 
+# ANCHOR: create_suffix_causal_mask
+def create_suffix_causal_mask(
+    seq_len: int, cached_len: int, device=None, window_size: int | None = None
+) -> torch.Tensor:
+    """Causal mask for a multi-token suffix attending to a cached prefix.
+
+    When *window_size* is a positive integer, keys that would have been evicted
+    by sequential single-token decoding with the same rolling window are also
+    masked out.
+    """
+    total_len = cached_len + seq_len
+    q_pos = torch.arange(cached_len, cached_len + seq_len, device=device).unsqueeze(1)
+    k_pos = torch.arange(total_len, device=device).unsqueeze(0)
+    mask = torch.where(k_pos <= q_pos, torch.zeros((), device=device), torch.full((), float("-inf"), device=device))
+    if window_size is not None and window_size > 0:
+        mask = mask.masked_fill(k_pos < q_pos - window_size, float("-inf"))
+    return mask
+
+
+# ENDANCHOR: create_suffix_causal_mask
+
+
 # ANCHOR: ScaledDotProductAttention
 @ATTENTION.register("sdpa")
 class ScaledDotProductAttention(AttentionABC):

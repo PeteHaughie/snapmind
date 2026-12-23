@@ -99,6 +99,27 @@ class TestMistralKVCacheIntegration:
             assert k.shape[-2] <= tiny_mistral_config.window_size
             assert v.shape[-2] <= tiny_mistral_config.window_size
 
+    def test_cached_multi_token_suffix_matches_sequential(self, tiny_mistral):
+        prompt = list(range(1, 13))
+        suffix = [13, 14, 15]
+        device = torch.device("cpu")
+        kv_batch = {i: {"k": None, "v": None} for i in range(tiny_mistral.config.n_layers)}
+        kv_seq = {i: {"k": None, "v": None} for i in range(tiny_mistral.config.n_layers)}
+        with torch.no_grad():
+            tiny_mistral(torch.tensor([prompt], device=device), kv_cache=kv_batch)
+            tiny_mistral(torch.tensor([prompt], device=device), kv_cache=kv_seq)
+            pos = torch.arange(len(prompt), len(prompt) + len(suffix), device=device).unsqueeze(0)
+            logits_batch = tiny_mistral(
+                torch.tensor([suffix], device=device), kv_cache=kv_batch, position_ids=pos
+            )
+            logits_seq = []
+            for i, tok in enumerate(suffix):
+                p = torch.tensor([[len(prompt) + i]], device=device)
+                out = tiny_mistral(torch.tensor([[tok]], device=device), kv_cache=kv_seq, position_ids=p)
+                logits_seq.append(out[0, -1])
+            logits_seq_t = torch.stack(logits_seq, dim=0).unsqueeze(0)
+        assert torch.allclose(logits_batch, logits_seq_t, atol=1e-5)
+
     def test_decode_with_sliding_cache(self, tiny_mistral, tiny_mistral_config):
         tokens = torch.randint(0, 32000, (1, 10))
         kv_cache = {i: {"k": None, "v": None} for i in range(tiny_mistral_config.n_layers)}

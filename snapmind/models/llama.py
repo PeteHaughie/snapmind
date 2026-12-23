@@ -36,10 +36,17 @@ class LlamaTransformerBlock(nn.Module):
     def forward(
         self, x: torch.Tensor, kv_cache: dict | None = None, position_ids: torch.Tensor | None = None
     ) -> torch.Tensor:
-        is_prefill = kv_cache is None or kv_cache.get("k") is None
-        from snapmind.layers.attention.sdpa import create_causal_mask
+        from snapmind.layers.attention.sdpa import create_causal_mask, create_suffix_causal_mask
 
-        mask = create_causal_mask(x.shape[1], x.device) if is_prefill else None
+        cached_k = None if kv_cache is None else kv_cache.get("k")
+        cached_len = 0 if cached_k is None else int(cached_k.shape[-2])
+        is_prefill = cached_len == 0
+        if is_prefill:
+            mask = create_causal_mask(x.shape[1], x.device)
+        elif x.shape[1] > 1:
+            mask = create_suffix_causal_mask(x.shape[1], cached_len, x.device)
+        else:
+            mask = None
         attn_out, _ = self.self_attn(self.input_layernorm(x), kv_cache=kv_cache, mask=mask, position_ids=position_ids)
         x = x + attn_out
         ffn_out = self.mlp(self.post_attention_layernorm(x))
