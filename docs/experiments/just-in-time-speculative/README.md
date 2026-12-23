@@ -12,7 +12,7 @@ https://arxiv.org/abs/2612.35758
 Implement a training-free online speculative drafter that predicts the target
 model's next hidden features from the current hidden feature and token
 embedding, is calibrated on the prompt, and is updated in closed form after
-each verification.  It maps to a new `DRAFTER` extension point (ADR 008) and a
+each verification.  It maps to a new `DRAFTER` extension point (ADR 009) and a
 chain-level speculative generation helper.
 
 ## Implementation

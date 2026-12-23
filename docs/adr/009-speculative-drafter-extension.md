@@ -1,4 +1,4 @@
-# ADR 008: Speculative Drafter Extension Point
+# ADR 009: Speculative Drafter Extension Point
 
 ## Status
 

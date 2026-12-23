@@ -1,5 +1,5 @@
 # ─── SECTION: Config ────────────────────────────────────
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 
 
 # ANCHOR: ModelConfig
@@ -58,6 +58,44 @@ class KVCacheConfig:
 
 
 # ENDANCHOR: KVCacheConfig
+
+
+# ANCHOR: EmbedKVConfig
+@dataclass
+class EmbedKVConfig:
+    """Configuration for the EmbedKV embedded KV-cache transform codec.
+
+    Mirrors the hyperparameters in the EmbedKV paper (arXiv:2612.30841):
+    sink tokens, token-axis DCT pages, recency bands, dead-zone bit planes,
+    and distortion/sensitivity weighting.  ``sensitivity_weights`` maps
+    ``"<layer_idx>:<k|v>"`` (or just ``"k"``/``"v"``) to a raw measured
+    end-to-end sensitivity; the codec applies ``sensitivity_gamma`` and, when
+    ``normalize_sensitivity`` is true, normalizes the sensitivities to mean 1.
+    """
+
+    sink_tokens: int = 4
+    """Leading tokens kept raw (paper: 4 attention-sink tokens)."""
+    token_page_size: int = 512
+    """Token-axis DCT page size P (paper: 512, with partial final page)."""
+    recency_band_sizes: tuple[int, ...] = (32, 96, 384)
+    """Recency bands counted backwards from the end of the coded tokens."""
+    recency_band_weights: tuple[float, ...] = (1.0, 1.0, 1.0)
+    """Distortion weights applied on top of w_tau for each recency band.
+
+    The paper reports calibrated geometric-mean relative sensitivities of
+    roughly (21, 12, 6) for Qwen2.5-7B; the generic default is unweighted.
+    """
+    base_step: float = 2.0 ** -10
+    """Finest dead-zone step Delta_0 (paper: 2^-10)."""
+    max_planes: int = 20
+    """Maximum number of bit planes coded per coding unit (paper: 20)."""
+    sensitivity_gamma: float = 0.5
+    """Exponent gamma applied to measured tensor sensitivities (paper: 1/2)."""
+    sensitivity_weights: dict[str, float] = field(default_factory=dict)
+    """Optional measured sensitivities keyed by ``"<layer>:<k|v>"``."""
+    normalize_sensitivity: bool = True
+    """Normalize provided sensitivities to mean one across all tensors."""
+# ENDANCHOR: EmbedKVConfig
 
 
 # ANCHOR: SamplingConfig

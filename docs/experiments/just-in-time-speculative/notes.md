@@ -34,7 +34,7 @@
 
 1. Added `JITDrafterConfig` (`snapmind/core/config.py`), `DRAFTER` registry
    (`snapmind/core/registry.py`), `DrafterABC`/`TrainingPair`
-   (`snapmind/speculative/base.py`), and ADR 008.
+   (`snapmind/speculative/base.py`), and ADR 009.
 2. Implemented `OnlineKernelRidgeRegressor` with exact `fit`, rank-k `add`,
    Schur `forget`, and `predict` using Cholesky solves in float64 (float32 on
    MPS).
