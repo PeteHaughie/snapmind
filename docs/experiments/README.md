@@ -28,3 +28,4 @@ docs/experiments/<short-descriptive-name>/
 | [Sliding Window KV Cache](sliding-window-kv-cache/README.md) | pending | Mistral-style fixed-size circular buffer for bounded memory |
 | [MLA](mla-attention/README.md) | pending | DeepSeek-V2 Multi-head Latent Attention for compressed KV cache |
 | [Lookahead Sparse Attention](lookahead-sparse-attention/README.md) | experimental | FlashMemory-style tiered KV cache + neural memory indexer for ultra-long context |
+| [Just-in-Time Speculative Decoding](just-in-time-speculative/README.md) | experimental | Online kernel-ridge drafter with closed-form add/forget updates |

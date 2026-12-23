@@ -5,6 +5,7 @@ import torch.nn as nn
 from snapmind.core.architecture import ARCHITECTURE, SupportedArchitecture
 from snapmind.core.config import ModelConfig
 from snapmind.layers.attention.gqa import GroupedQueryAttention
+from snapmind.layers.attention.sdpa import create_suffix_causal_mask
 from snapmind.layers.gated_feed_forward import GatedFeedForward
 from snapmind.layers.normalization.rms_norm import RMSNorm
 from snapmind.layers.positional.rope import RotaryPositionalEncoding
@@ -48,9 +49,13 @@ class MistralTransformerBlock(nn.Module):
     def forward(
         self, x: torch.Tensor, kv_cache: dict | None = None, position_ids: torch.Tensor | None = None
     ) -> torch.Tensor:
-        is_prefill = kv_cache is None or kv_cache.get("k") is None
+        cached_k = None if kv_cache is None else kv_cache.get("k")
+        cached_len = 0 if cached_k is None else int(cached_k.shape[-2])
+        is_prefill = cached_len == 0
         if is_prefill:
             mask = create_sliding_window_mask(x.shape[1], x.device, self.window_size)
+        elif x.shape[1] > 1:
+            mask = create_suffix_causal_mask(x.shape[1], cached_len, x.device)
         else:
             mask = None
         attn_out, _ = self.self_attn(self.input_layernorm(x), kv_cache=kv_cache, mask=mask, position_ids=position_ids)

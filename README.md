@@ -10,7 +10,7 @@ snapmind is the opposite: **everything is a plugin**. Want to test a sentence-le
 
 ## Status
 
-Phase 4 complete (serving + polish). Lookahead Sparse Attention (FlashMemory-style) implemented and trained. 386 tests (including 49 property-based), clean lint + type check.
+Phase 4 complete (serving + polish). Lookahead Sparse Attention (FlashMemory-style) implemented and trained. JIT speculative drafter (experimental) added. 435 tests (including 49 property-based), clean lint + type check.
 
 ## Features
 
@@ -23,6 +23,7 @@ Phase 4 complete (serving + polish). Lookahead Sparse Attention (FlashMemory-sty
 - **Paged KV cache** — block-based allocation with eviction, pure Python reimplementation of PagedAttention.
 - **MLA attention** — DeepSeek-style MultiHeadLatentAttention with compressed KV cache.
 - **Tiered KV cache** — fixed-size GPU pool with CPU backing, chunk-based eviction, sink+window pinning.
+- **JIT speculative drafter (experimental)** — registry-based online kernel-ridge drafter (`DRAFTER`, key `jit_kernel`) with closed-form add/forget updates and chain speculative verification helpers.
 - **Lookahead Sparse Indexer** — dual-encoder neural memory indexer (FlashMemory-style) with decoupled training on PG-19; sigmoid-gated matching scores for KV chunk selection.
 - **Property-based tests** — 49 hypothesis tests fuzzing samplers, config, registry, attention masks, and KV cache invariants.
 - **Benchmark corpus** — standardised prompt corpus and runner for KV cache performance measurement (TTFT, decode throughput, memory).
