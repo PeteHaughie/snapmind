@@ -55,11 +55,19 @@ class MistralTransformerBlock(nn.Module):
         if is_prefill:
             mask = create_sliding_window_mask(x.shape[1], x.device, self.window_size)
         elif x.shape[1] > 1:
-            mask = create_suffix_causal_mask(x.shape[1], cached_len, x.device)
+            mask = create_suffix_causal_mask(
+                x.shape[1], cached_len, x.device, window_size=self.window_size
+            )
         else:
             mask = None
         attn_out, _ = self.self_attn(self.input_layernorm(x), kv_cache=kv_cache, mask=mask, position_ids=position_ids)
-        if kv_cache is not None and kv_cache.get("k") is not None and self.window_size > 0:
+        defer_trim = bool(kv_cache is not None and kv_cache.get("_defer_trim", False))
+        if (
+            kv_cache is not None
+            and kv_cache.get("k") is not None
+            and self.window_size > 0
+            and not defer_trim
+        ):
             kv_cache["k"] = kv_cache["k"][..., -self.window_size :, :]
             kv_cache["v"] = kv_cache["v"][..., -self.window_size :, :]
         x = x + attn_out

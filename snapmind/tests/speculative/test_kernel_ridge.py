@@ -57,6 +57,7 @@ class TestJITDrafterContract:
             {"draft_length": 0},
             {"budget": 0},
             {"accepted_quota": -1},
+            {"accepted_quota": 0},
             {"token_scale": 0.0},
             {"bandwidth_sq": 0.0},
             {"kernel_amplitude": -1.0},
@@ -73,6 +74,10 @@ class TestJITDrafterContract:
     def test_quota_exceeds_budget(self):
         with pytest.raises(ValueError):
             JITDrafter(8, JITDrafterConfig(budget=4, accepted_quota=5))
+
+    def test_default_quota_cannot_round_to_zero(self):
+        with pytest.raises(ValueError, match="accepted_quota"):
+            JITDrafter(8, JITDrafterConfig(budget=1))
 
     def test_predict_before_calibration_raises(self):
         d = JITDrafter(6)

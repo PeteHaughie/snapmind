@@ -34,7 +34,10 @@ chain-level speculative generation helper.
   - `kernel_amplitude=None` (α computed as E‖Z‖² from prompt input pairs)
   - `use_rejected_pairs=True` (two-queue accepted/rejected pairs; ablation knob)
 - **Engine additions:** `create_suffix_causal_mask` supports multi-token
-  verification with a cached prefix. `GenerateEngine` itself is unchanged.
+  verification with a cached prefix (including sliding-window left boundaries);
+  `rollback_kv_cache` handles both plain and sliding-window caches, and draft
+  length is capped to remaining output work. `GenerateEngine` itself is
+  unchanged.
 
 ### Algorithm summary (as implemented)
 
@@ -75,8 +78,10 @@ chain-level speculative generation helper.
   rejected-pair ablation knob; two-queue ordering; exact greedy verification
   accept/correct; stochastic speculative sampling empirically preserves the
   target distribution; greedy speculative generation matches sequential greedy
-  decoding token-for-token on tiny GPT-2 and Llama models; suffix causal mask
-  multi-token forward matches sequential forward with cache.
+  decoding token-for-token on tiny GPT-2, Llama, and sliding-window Mistral
+  models; suffix causal mask multi-token forward matches sequential forward
+  with cache; rolling-window rollback and positional-capacity draft capping
+  are covered.
 - **Architecture conformance:** hidden-feature hook equals `lm_head` preimage;
   KV-cache trimming; output shapes/dtypes/valid token ranges.
 

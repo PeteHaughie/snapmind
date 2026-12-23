@@ -42,16 +42,20 @@
    pairs), two-queue accepted/rejected FIFO budget updates accepting
    `TrainingPair`s, feature prediction using stored token embeddings.
 4. Added `snapmind/speculative/engine.py`: `forward_with_hidden` (pre-hook on
-   `lm_head`), `trim_kv_cache`, greedy/temperature `draft_chain`,
-   `speculative_verify`, and `speculative_generate_tokens` with exact
-   speculative sampling and online drafter updates from verification hidden
-   states.
-5. Added `create_suffix_causal_mask` and wired it into GPT-2/Llama/Mistral
-   blocks so a multi-token verification suffix attends causally to a cached
-   prefix (previous behavior had no mask for multi-token non-prefill chunks).
+   `lm_head`), `trim_kv_cache`, `rollback_kv_cache`, greedy/temperature
+   `draft_chain`, `speculative_verify`, and `speculative_generate_tokens` with
+   exact speculative sampling and online drafter updates from verification
+   hidden states. Draft length is capped to the remaining output work so the
+   verification forward stays within positional capacity.
+5. Added `create_suffix_causal_mask` (with an optional rolling-window left
+   boundary) and wired it into GPT-2/Llama/Mistral blocks so a multi-token
+   verification suffix attends causally to a cached prefix and matches
+   sequential decoding. Sliding-window blocks defer eviction during
+   verification and roll back to the accepted prefix window afterwards.
 6. Tests cover math exactness, calibration, queue quotas, verification, suffix
-   mask equivalence, and greedy speculative-vs-sequential equivalence on tiny
-   GPT-2 and Llama models.
+   mask equivalence, sliding-window rollback, and greedy
+   speculative-vs-sequential equivalence on tiny GPT-2, Llama, and Mistral
+   models.
 
 ## Deviations / known gaps
 

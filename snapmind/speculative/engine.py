@@ -59,6 +59,36 @@ def trim_kv_cache(kv_cache: dict, length: int) -> None:
                 entry[key] = tensor[..., :length, :]
 
 
+def rollback_kv_cache(
+    kv_cache: dict,
+    pre_lengths: dict[int, int],
+    accepted: int,
+    window_sizes: dict[int, int] | None = None,
+) -> None:
+    """Roll a verification cache back to the accepted prefix.
+
+    Assumes the verification forward appended its tokens without evicting
+    (sliding-window blocks defer trimming).  For each layer, *pre_lengths* is
+    the cache length before verification; kept entries end after the committed
+    token plus *accepted* draft tokens.  When a layer has a positive sliding
+    *window_size*, only its last ``window_size`` kept entries survive.
+    """
+    if accepted < 0:
+        raise ValueError("accepted must be non-negative")
+    for layer_idx, entry in kv_cache.items():
+        pre_len = int(pre_lengths.get(layer_idx, 0))
+        keep_end = pre_len + 1 + int(accepted)
+        window = 0 if window_sizes is None else int(window_sizes.get(layer_idx, 0))
+        if window > 0:
+            start = max(0, keep_end - window)
+        else:
+            start = 0
+        for key in ("k", "v"):
+            tensor = entry.get(key)
+            if tensor is not None:
+                entry[key] = tensor[..., start:keep_end, :]
+
+
 # ─── SECTION: Sampling / Verification ─────────────────────
 def sample_token(logits: torch.Tensor, temperature: float, generator: torch.Generator | None = None) -> int:
     """Greedy (temperature <= 0) or temperature sampling from 1-D logits."""
@@ -146,7 +176,7 @@ def speculative_verify(
         py = float(p[int(y)].item())
         qy = max(float(q[int(y)].item()), 1e-12)
         accept_prob = min(1.0, py / qy)
-        u = float(torch.rand((), generator=generator).item())
+        u = float(torch.rand((), device=p.device, generator=generator).item())
         if u < accept_prob:
             continue
         residual = torch.clamp(p - q, min=0.0)
@@ -215,6 +245,12 @@ def speculative_generate_tokens(
     drafter_config = cast(Any, getattr(drafter, "config", None))
     default_draft_len = int(getattr(drafter_config, "draft_length", 6)) if drafter_config is not None else 6
     draft_len = int(max_draft_len) if max_draft_len is not None else default_draft_len
+    layers = getattr(model, "layers", None)
+    window_sizes = (
+        {i: int(getattr(layer, "window_size", 0) or 0) for i, layer in enumerate(layers)}
+        if layers is not None
+        else {}
+    )
     output: list[int] = []
 
     while len(output) < max_new_tokens:
@@ -222,12 +258,16 @@ def speculative_generate_tokens(
         if len(output) >= max_new_tokens:
             break
 
-        if draft_len > 0:
+        remaining = max_new_tokens - len(output)
+        # Leave one slot for the correction/bonus token; this also keeps the
+        # verification forward within positional capacity when the output fits.
+        step_draft_len = min(draft_len, max(0, remaining - 1))
+        if step_draft_len > 0:
             draft_tokens, draft_probs = draft_chain(
                 drafter,
                 last_hidden,
                 next_token,
-                draft_len,
+                step_draft_len,
                 head,
                 temperature=temperature,
                 generator=generator,
@@ -238,10 +278,19 @@ def speculative_generate_tokens(
         verify_ids = [next_token] + draft_tokens
         verify_tensor = torch.tensor([verify_ids], dtype=torch.long, device=device)
         position_ids = torch.arange(seq_len, seq_len + len(verify_ids), device=device).unsqueeze(0)
-        with torch.no_grad():
-            verify_logits, verify_hidden = forward_with_hidden(
-                model, verify_tensor, kv_cache, position_ids=position_ids
-            )
+        pre_lengths: dict[int, int] = {}
+        for layer_idx, entry in kv_cache.items():
+            cached_k = entry.get("k")
+            pre_lengths[layer_idx] = 0 if cached_k is None else int(cached_k.shape[-2])
+            entry["_defer_trim"] = True
+        try:
+            with torch.no_grad():
+                verify_logits, verify_hidden = forward_with_hidden(
+                    model, verify_tensor, kv_cache, position_ids=position_ids
+                )
+        finally:
+            for entry in kv_cache.values():
+                entry.pop("_defer_trim", None)
 
         accepted, corrected = speculative_verify(
             verify_logits[0], draft_tokens, draft_probs, temperature=temperature, generator=generator
@@ -267,7 +316,7 @@ def speculative_generate_tokens(
         drafter.update(accepted_pairs, rejected_pairs)
 
         new_seq_len = seq_len + 1 + accepted
-        trim_kv_cache(kv_cache, new_seq_len)
+        rollback_kv_cache(kv_cache, pre_lengths, accepted, window_sizes)
         last_hidden = verify_hidden[0, accepted, :]
         seq_len = new_seq_len
         next_token = corrected

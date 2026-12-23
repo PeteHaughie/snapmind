@@ -246,8 +246,8 @@ class JITDrafter(DrafterABC):
             self.accepted_quota = int(self.config.accepted_quota)
         else:
             self.accepted_quota = int(math.floor(self.budget * self.config.accepted_quota_fraction))
-        if self.accepted_quota < 0 or self.accepted_quota > self.budget:
-            raise ValueError("accepted_quota must be in [0, budget]")
+        if self.accepted_quota < 1 or self.accepted_quota > self.budget:
+            raise ValueError("accepted_quota must be in [1, budget]")
 
         self.regressor: OnlineKernelRidgeRegressor | None = None
         self._embedding_matrix: torch.Tensor | None = None
@@ -267,8 +267,8 @@ class JITDrafter(DrafterABC):
             raise ValueError("draft_length must be >= 1")
         if cfg.budget is not None and cfg.budget < 1:
             raise ValueError("budget must be >= 1")
-        if cfg.accepted_quota is not None and cfg.accepted_quota < 0:
-            raise ValueError("accepted_quota must be non-negative")
+        if cfg.accepted_quota is not None and cfg.accepted_quota < 1:
+            raise ValueError("accepted_quota must be positive")
         if cfg.token_scale is not None and cfg.token_scale <= 0:
             raise ValueError("token_scale must be positive")
         if cfg.bandwidth_sq is not None and cfg.bandwidth_sq <= 0:

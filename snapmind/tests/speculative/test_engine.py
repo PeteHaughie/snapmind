@@ -5,9 +5,11 @@ from snapmind.core.config import JITDrafterConfig, ModelConfig
 from snapmind.layers.attention.sdpa import create_suffix_causal_mask
 from snapmind.models.gpt2 import GPT2Model
 from snapmind.models.llama import LlamaModel
+from snapmind.models.mistral import MistralModel
 from snapmind.speculative.engine import (
     draft_chain,
     forward_with_hidden,
+    rollback_kv_cache,
     speculative_generate_tokens,
     speculative_verify,
     trim_kv_cache,
@@ -57,6 +59,28 @@ def make_tiny_llama(vocab=64, d_model=32, layers=2):
     return LlamaModel(cfg).eval(), cfg
 
 
+def make_tiny_mistral(vocab=64, d_model=32, layers=2, window_size=4):
+    torch.manual_seed(2)
+    cfg = ModelConfig(
+        model_type="mistral",
+        d_model=d_model,
+        n_heads=4,
+        n_kv_heads=2,
+        n_layers=layers,
+        d_ff=64,
+        vocab_size=vocab,
+        max_seq_len=128,
+        norm_eps=1e-5,
+        attention_type="gqa",
+        pe_type="rope",
+        norm_type="rmsnorm",
+        activation_type="silu",
+        kv_cache_type="sliding_window",
+        window_size=window_size,
+    )
+    return MistralModel(cfg).eval(), cfg
+
+
 def greedy_sequential(model, prompt, max_new):
     device = next(model.parameters()).device
     kv = {i: {"k": None, "v": None} for i in range(model.config.n_layers)}
@@ -98,6 +122,15 @@ class TestSuffixMask:
         # seq_len/ cached_len negative are nonsensical; shape still constructed; ensure empty sequence works
         mask = create_suffix_causal_mask(seq_len=0, cached_len=3)
         assert mask.shape == (0, 3)
+
+    def test_suffix_mask_masks_rolling_window_evicted_keys(self):
+        mask = create_suffix_causal_mask(seq_len=2, cached_len=4, window_size=4)
+        assert mask.shape == (2, 6)
+        # query 0 (pos 4) may attend keys 0..4; query 1 (pos 5) only 1..5.
+        assert (mask[0, :5] == 0).all()
+        assert torch.isinf(mask[0, 5])
+        assert torch.isinf(mask[1, 0])
+        assert (mask[1, 1:] == 0).all()
 
 
 class TestModelFeatureExtraction:
@@ -145,6 +178,21 @@ class TestModelFeatureExtraction:
         with pytest.raises(ValueError):
             trim_kv_cache(kv, -1)
 
+    def test_rollback_kv_cache_sliding_window_keeps_accepted_prefix_window(self):
+        values = torch.arange(7, dtype=torch.float32).reshape(1, 1, 7, 1)
+        kv = {0: {"k": values.clone(), "v": values.clone()}}
+        rollback_kv_cache(kv, pre_lengths={0: 4}, accepted=0, window_sizes={0: 4})
+        assert kv[0]["k"].reshape(-1).tolist() == [1.0, 2.0, 3.0, 4.0]
+        assert kv[0]["v"].reshape(-1).tolist() == [1.0, 2.0, 3.0, 4.0]
+
+        kv2 = {0: {"k": values.clone(), "v": values.clone()}}
+        rollback_kv_cache(kv2, pre_lengths={0: 4}, accepted=2, window_sizes={0: 4})
+        assert kv2[0]["k"].reshape(-1).tolist() == [3.0, 4.0, 5.0, 6.0]
+
+        kv3 = {0: {"k": values.clone(), "v": values.clone()}}
+        rollback_kv_cache(kv3, pre_lengths={0: 4}, accepted=0, window_sizes={0: 0})
+        assert kv3[0]["k"].reshape(-1).tolist() == [0.0, 1.0, 2.0, 3.0, 4.0]
+
     def test_forward_with_hidden_requires_lm_head(self):
         class NoHead(torch.nn.Module):
             pass
@@ -189,6 +237,20 @@ class TestVerification:
         with pytest.raises(ValueError):
             speculative_verify(torch.zeros(2, 3), [1], [None], temperature=1.0)
 
+    def test_acceptance_variate_uses_target_logits_device(self, monkeypatch):
+        devices = []
+
+        def fake_rand(*args, **kwargs):
+            devices.append(kwargs.get("device"))
+            return torch.tensor(0.0)
+
+        monkeypatch.setattr(torch, "rand", fake_rand)
+        target_logits = torch.tensor([[0.2, 3.0, -1.0], [0.0, 1.0, 0.0]])
+        q = torch.tensor([0.1, 0.8, 0.1])
+        accepted, _ = speculative_verify(target_logits, [1], [q], temperature=1.0)
+        assert accepted == 1
+        assert devices == [target_logits.device]
+
     def test_stochastic_speculative_sampling_preserves_target_distribution(self):
         torch.manual_seed(0)
         gen = torch.Generator().manual_seed(123)
@@ -224,6 +286,25 @@ class TestSpeculativeGeneration:
         expected = greedy_sequential(model, prompt, 12)
         drafter = JITDrafter(cfg.d_model, JITDrafterConfig(draft_length=4), device="cpu")
         out = speculative_generate_tokens(model, prompt, 12, drafter, temperature=0.0, max_draft_len=4)
+        assert out == expected
+
+    def test_greedy_speculative_matches_sequential_on_mistral_sliding_window(self):
+        model, cfg = make_tiny_mistral(vocab=64, window_size=4)
+        prompt = [1, 3, 5, 7, 9, 11, 13, 15]
+        expected = greedy_sequential(model, prompt, 10)
+        drafter = JITDrafter(cfg.d_model, JITDrafterConfig(draft_length=4), device="cpu")
+        out = speculative_generate_tokens(model, prompt, 10, drafter, temperature=0.0, max_draft_len=4)
+        assert out == expected
+
+    @pytest.mark.parametrize("prompt_len,max_new", [(126, 2), (125, 3), (124, 4)])
+    def test_drafts_capped_to_remaining_output_and_positional_capacity(self, prompt_len, max_new):
+        model, cfg = make_tiny_gpt2(vocab=64)
+        prompt = [(i % 63) + 1 for i in range(prompt_len)]
+        expected = greedy_sequential(model, prompt, max_new)
+        drafter = JITDrafter(cfg.d_model, JITDrafterConfig(draft_length=6), device="cpu")
+        out = speculative_generate_tokens(
+            model, prompt, max_new, drafter, temperature=0.0, max_draft_len=6
+        )
         assert out == expected
 
     def test_output_last_token_only_even_if_drafts_accepted(self):
