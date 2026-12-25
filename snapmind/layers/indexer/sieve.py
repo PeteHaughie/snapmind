@@ -84,10 +84,17 @@ def sieve_assignment_cost(
     m_hat: torch.Tensor,
     target_gamma: float,
 ) -> torch.Tensor:
-    """Pairwise assignment cost Eq. 7: ``||k~_i - c~||^2 + gamma s_i <m_hat_i, k~_i - c~>^2``."""
-    diff = k_tilde.unsqueeze(1) - centroids_tilde.unsqueeze(0)  # (n, m, d)
-    dist_sq = (diff * diff).sum(dim=-1)
-    axis_proj = (diff * m_hat.unsqueeze(1)).sum(dim=-1)
+    """Pairwise assignment cost Eq. 7: ``||k~_i - c~||^2 + gamma s_i <m_hat_i, k~_i - c~>^2``.
+
+    Computed with matrix products over ``(n, d)`` and ``(m, d)`` so only an
+    ``(n, m)`` cost matrix is materialized instead of ``(n, m, d)`` temporaries.
+    """
+    k_sq = (k_tilde * k_tilde).sum(dim=-1, keepdim=True)
+    c_sq = (centroids_tilde * centroids_tilde).sum(dim=-1).unsqueeze(0)
+    dist_sq = torch.clamp(k_sq + c_sq - 2.0 * (k_tilde @ centroids_tilde.transpose(0, 1)), min=0.0)
+    if target_gamma == 0.0:
+        return dist_sq
+    axis_proj = (m_hat * k_tilde).sum(dim=-1, keepdim=True) - m_hat @ centroids_tilde.transpose(0, 1)
     return dist_sq + target_gamma * importance.unsqueeze(1) * axis_proj * axis_proj
 
 
@@ -132,6 +139,8 @@ class SieveIndex:
     assignments: torch.Tensor  # (n,) cluster id per indexed key
     num_keys: int
     num_clusters: int
+    member_ids: torch.Tensor | None = None  # (n,) token ids grouped by cluster
+    member_offsets: torch.Tensor | None = None  # (m + 1,) slice offsets into member_ids
 
     def rank_clusters(self, query: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         """Return ``(cluster_order, ordered_centroid_logits)`` descending by logit."""
@@ -141,7 +150,14 @@ class SieveIndex:
         return order, scores[order]
 
     def cluster_members(self, cluster_id: int) -> torch.Tensor:
-        return torch.nonzero(self.assignments == int(cluster_id), as_tuple=False).flatten()
+        cid = int(cluster_id)
+        if self.member_ids is not None and self.member_offsets is not None:
+            if cid < 0 or cid + 1 >= int(self.member_offsets.numel()):
+                return torch.zeros(0, device=self.assignments.device, dtype=torch.long)
+            start = int(self.member_offsets[cid].item())
+            end = int(self.member_offsets[cid + 1].item())
+            return self.member_ids[start:end]
+        return torch.nonzero(self.assignments == cid, as_tuple=False).flatten()
 
 
 @dataclass
@@ -264,8 +280,14 @@ class SieveKVIndex(KVIndexABC):
             init_idx = (torch.arange(m_seg, device=device) * ns // m_seg).long()
             centroids_tilde = k_tilde[init_idx].clone()
 
-            assignments = torch.zeros(ns, device=device, dtype=torch.long)
-            for _ in range(int(self.config.lloyd_iterations)):
+            iterations = int(self.config.lloyd_iterations)
+            if iterations == 0:
+                assignments = sieve_assignment_cost(
+                    k_tilde, centroids_tilde, importance, m_hat, gamma
+                ).argmin(dim=1)
+            else:
+                assignments = torch.zeros(ns, device=device, dtype=torch.long)
+            for _ in range(iterations):
                 cost = sieve_assignment_cost(k_tilde, centroids_tilde, importance, m_hat, gamma)
                 assignments = cost.argmin(dim=1)
                 for j in range(m_seg):
@@ -304,13 +326,21 @@ class SieveKVIndex(KVIndexABC):
         centroids = torch.cat(all_centroids, dim=0)
         sizes = torch.cat(all_sizes, dim=0)
         value_sums = torch.cat(all_value_sums, dim=0)
+        num_clusters = int(centroids.shape[0])
+        member_ids = torch.argsort(global_assignments, stable=True)
+        counts = torch.zeros(num_clusters, device=device, dtype=torch.long)
+        counts.scatter_add_(0, global_assignments, torch.ones(n, device=device, dtype=torch.long))
+        member_offsets = torch.zeros(num_clusters + 1, device=device, dtype=torch.long)
+        member_offsets[1:] = torch.cumsum(counts, dim=0)
         return SieveIndex(
             centroids=centroids,
             sizes=sizes,
             value_sums=value_sums,
             assignments=global_assignments,
             num_keys=n,
-            num_clusters=int(centroids.shape[0]),
+            num_clusters=num_clusters,
+            member_ids=member_ids,
+            member_offsets=member_offsets,
         )
 
     # ─── selection / attention ───
@@ -326,7 +356,9 @@ class SieveKVIndex(KVIndexABC):
             raise ValueError("budget must be non-negative")
         if index.num_keys != index.assignments.numel():
             raise ValueError("index assignments do not match num_keys")
-        order, _ = index.rank_clusters(query)
+        order_all, _ = index.rank_clusters(query)
+        sizes_on_device = index.sizes.to(device=order_all.device)
+        order = order_all[sizes_on_device[order_all] > 0]
         selected: list[int] = []
         selected_tokens_count = 0
         pos = 0
@@ -397,16 +429,16 @@ class SieveKVIndex(KVIndexABC):
         out_dtype = query.dtype
         work_dtype = self._work_dtype(device)
         q = query.to(dtype=work_dtype)
-        k = keys.to(dtype=work_dtype)
-        v = values.to(dtype=work_dtype)
 
         selection = self.select(index, q, budget)
         exact_logits_parts: list[torch.Tensor] = []
         exact_values_parts: list[torch.Tensor] = []
         if selection.selected_tokens.numel() > 0:
             tok = selection.selected_tokens
-            exact_logits_parts.append(k[tok] @ q)
-            exact_values_parts.append(v[tok])
+            selected_k = keys[tok].to(dtype=work_dtype)
+            selected_v = values[tok].to(dtype=work_dtype)
+            exact_logits_parts.append(selected_k @ q)
+            exact_values_parts.append(selected_v)
         if steady_keys is not None and steady_values is not None and steady_keys.shape[0] > 0:
             sk = steady_keys.to(device=device, dtype=work_dtype)
             sv = steady_values.to(device=device, dtype=work_dtype)

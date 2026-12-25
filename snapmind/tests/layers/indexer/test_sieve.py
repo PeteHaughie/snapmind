@@ -197,6 +197,31 @@ class TestSieveMath:
         # Target term <= gamma s * dist2
         assert torch.all(cost - dist2 <= gamma * s.unsqueeze(1) * dist2 + 1e-12)
 
+    def test_assignment_cost_avoids_pairwise_tensor_materialization(self):
+        from torch.utils._python_dispatch import TorchDispatchMode
+
+        class SizeTracker(TorchDispatchMode):
+            def __init__(self) -> None:
+                self.max_numel = 0
+
+            def __torch_dispatch__(self, func, types, args=(), kwargs=None):
+                out = func(*args, **(kwargs or {}))
+                if isinstance(out, torch.Tensor):
+                    self.max_numel = max(self.max_numel, out.numel())
+                return out
+
+        g = torch.Generator().manual_seed(18)
+        n, m, d = 20, 8, 6
+        k_tilde = torch.randn(n, d, generator=g, dtype=torch.float64)
+        centroids = torch.randn(m, d, generator=g, dtype=torch.float64)
+        importance = torch.rand(n, generator=g, dtype=torch.float64)
+        m_hat = torch.randn(n, d, generator=g, dtype=torch.float64)
+        tracker = SizeTracker()
+        with tracker:
+            cost = sieve_assignment_cost(k_tilde, centroids, importance, m_hat, 2.0)
+        assert cost.shape == (n, m)
+        assert tracker.max_numel <= n * m
+
     def test_conjugate_gradient(self):
         g = torch.Generator().manual_seed(4)
         d = 4
@@ -241,6 +266,34 @@ class TestSieveBuild:
         index2 = idx.build(keys, values, mu, sigma)
         assert torch.allclose(index.centroids, index2.centroids, atol=1e-12)
         assert torch.equal(index.assignments, index2.assignments)
+        assert index.member_ids is not None and index.member_offsets is not None
+        assert index.member_offsets.numel() == index.num_clusters + 1
+        assert torch.equal(index.member_ids.sort().values, torch.arange(40))
+        for j in range(index.num_clusters):
+            expected = torch.nonzero(index.assignments == j, as_tuple=False).flatten()
+            assert torch.equal(index.cluster_members(j), expected)
+            assert int(index.member_offsets[j + 1] - index.member_offsets[j]) == int(index.sizes[j])
+
+    def test_zero_lloyd_iterations_assigns_to_initial_centroids(self):
+        idx = SieveKVIndex(
+            SieveConfig(
+                num_segments=1,
+                keys_per_cluster=1,
+                lloyd_iterations=0,
+                target_gamma=0.0,
+                ridge_rho=0.0,
+            )
+        )
+        keys = torch.tensor([[10.0, 0.0], [0.0, 10.0], [-10.0, 0.0], [0.0, -10.0]], dtype=torch.float64)
+        values = torch.ones(4, 1, dtype=torch.float64)
+        index = idx.build(
+            keys,
+            values,
+            torch.zeros(2, dtype=torch.float64),
+            torch.eye(2, dtype=torch.float64),
+        )
+        assert index.sizes.tolist() == [1, 1, 1, 1]
+        assert index.assignments.tolist() == [0, 1, 2, 3]
 
     def test_gamma_zero_centroids_are_cluster_means(self):
         keys, values, queries, _ = make_data(n=24, d=5, dv=4, seed=7)
@@ -394,6 +447,56 @@ class TestSieveSelectionAndAttention:
         index = idx.build(keys, values, mu, sigma)
         out = idx.attention(query, keys, values, index, budget=0)
         assert torch.equal(out, torch.zeros(2, dtype=torch.float64))
+
+    def test_empty_clusters_excluded_from_selection_and_estimation(self):
+        idx = SieveKVIndex(
+            SieveConfig(
+                num_segments=1,
+                keys_per_cluster=2,
+                lloyd_iterations=1,
+                cg_iterations=6,
+                target_gamma=0.0,
+                ridge_rho=0.0,
+                estimation_zone_fraction=1.0,
+            )
+        )
+        keys = torch.tensor([[10.0], [-10.0], [10.0], [-10.0]], dtype=torch.float64)
+        values = torch.ones(4, 1, dtype=torch.float64)
+        mu = torch.zeros(1, dtype=torch.float64)
+        sigma = torch.eye(1, dtype=torch.float64)
+        index = idx.build(keys, values, mu, sigma)
+        assert (index.sizes > 0).sum().item() == 1
+        query = torch.tensor([100.0], dtype=torch.float64)
+        sel = idx.select(index, query, budget=0)
+        assert sel.estimated_clusters.tolist() == [int(index.sizes.argmax().item())]
+        out = idx.attention(query, keys, values, index, budget=0)
+        assert torch.allclose(out, torch.ones(1, dtype=torch.float64), atol=1e-12)
+
+    def test_attention_promotes_only_selected_rows(self, monkeypatch):
+        keys, values, queries, query = make_data(n=32, d=6, dv=3, seed=17)
+        idx = SieveKVIndex(small_config(keys_per_cluster=4, estimation_zone_fraction=0.5))
+        mu, sigma = idx.estimate_query_moments(queries)
+        index = idx.build(keys, values, mu, sigma)
+        keys32 = keys.to(torch.float32)
+        values32 = values.to(torch.float32)
+        query32 = query.to(torch.float32)
+        promoted_shapes: list[tuple[int, ...]] = []
+        orig_to = torch.Tensor.to
+
+        def spy_to(self, *args, **kwargs):
+            target_dtype = kwargs.get("dtype", args[0] if args and isinstance(args[0], torch.dtype) else None)
+            if target_dtype == torch.float64:
+                promoted_shapes.append(tuple(self.shape))
+            return orig_to(self, *args, **kwargs)
+
+        monkeypatch.setattr(torch.Tensor, "to", spy_to)
+        idx.attention(query32, keys32, values32, index, budget=0)
+        assert tuple(keys32.shape) not in promoted_shapes
+        assert tuple(values32.shape) not in promoted_shapes
+        promoted_shapes.clear()
+        idx.attention(query32, keys32, values32, index, budget=4)
+        assert tuple(keys32.shape) not in promoted_shapes
+        assert tuple(values32.shape) not in promoted_shapes
 
     def test_attention_preserves_query_dtype(self):
         keys, values, queries, query = make_data(n=12, d=4, dv=2, seed=16)
