@@ -179,4 +179,38 @@ class JITDrafterConfig:
 
 
 # ENDANCHOR: JITDrafterConfig
+
+
+# ANCHOR: SieveConfig
+@dataclass
+class SieveConfig:
+    """Configuration for the SIEVE query-induced sparse-attention KV index.
+
+    Mirrors arXiv:2612.40324 Algorithm 1 / Table 13:
+    query moments use the last ``query_moment_tokens`` queries; the robust
+    metric ridge is ``ridge_rho``; target-term weight is ``target_gamma``;
+    the indexed region is split into ``num_segments`` segments, each clustered
+    with one cluster per ``keys_per_cluster`` keys using ``lloyd_iterations``
+    alternations and ``cg_iterations`` conjugate-gradient steps per centroid.
+    """
+
+    query_moment_tokens: int = 100
+    """Number of recent queries used to estimate query mean/second moment (T0)."""
+    ridge_rho: float = 10.0
+    """Robust metric ridge rho in Sigma_rho = Sigma + (rho/d) tr(Sigma) I."""
+    target_gamma: float = 2.0
+    """Weight gamma of the key-importance target term in the assignment cost."""
+    num_segments: int = 16
+    """Number of independently clustered segments per indexed region."""
+    keys_per_cluster: int = 16
+    """Average number of keys per cluster (one cluster per this many keys)."""
+    lloyd_iterations: int = 10
+    """Number of Lloyd assignment/centroid alternations per segment."""
+    cg_iterations: int = 6
+    """Conjugate-gradient iterations per centroid update (paper: 6)."""
+    estimation_zone_fraction: float = 0.232
+    """Share of clusters ranked after retrieval used in the estimation zone."""
+
+
+# ENDANCHOR: SieveConfig
 # ─── ENDSECTION: Config ─────────────────────────────────
