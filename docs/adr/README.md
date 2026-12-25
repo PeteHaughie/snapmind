@@ -15,6 +15,7 @@ This directory documents every significant architectural decision for snapmind.
 | 007 | [Registry-Native OpenAI API Server](007-openai-api-server.md) | Proposed |
 | 008 | [KV Codec Extension Point](008-kv-codec-extension-point.md) | Proposed |
 | 009 | [Speculative Drafter Extension Point](009-speculative-drafter-extension.md) | Proposed |
+| 010 | [Sparse KV-Index Extension Point](010-sieve-kv-index-extension.md) | Proposed |
 
 ## Template
 
