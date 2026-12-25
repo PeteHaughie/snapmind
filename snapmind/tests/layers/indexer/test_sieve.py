@@ -107,6 +107,10 @@ class TestSieveContract:
             idx.attention(query[:-1], keys, values, index, budget=4)
         with pytest.raises(ValueError):
             idx.attention(query, keys[:-1], values, index, budget=4)
+        with pytest.raises(ValueError, match="values dimension"):
+            idx.attention(query, keys, values[:, :1], index, budget=4)
+        with pytest.raises(ValueError, match="keys dimension"):
+            idx.attention(query[:-1], keys[:, :-1], values, index, budget=4)
         with pytest.raises(ValueError):
             idx.attention(query, keys, values, index, budget=4, steady_keys=keys)
         with pytest.raises(ValueError):

@@ -409,6 +409,10 @@ class SieveKVIndex(KVIndexABC):
             raise ValueError("query must be (d,), keys (n, d), values (n, dv)")
         if keys.shape[0] != index.num_keys or values.shape[0] != index.num_keys:
             raise ValueError("keys/values length must match the built index")
+        if keys.shape[1] != index.centroids.shape[1]:
+            raise ValueError("keys dimension must match the built index")
+        if values.shape[1] != index.value_sums.shape[1]:
+            raise ValueError("values dimension must match the built index")
         if query.shape[0] != keys.shape[1]:
             raise ValueError("query dimension must match keys")
         if keys.shape[0] != values.shape[0]:
