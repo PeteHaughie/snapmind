@@ -41,7 +41,8 @@ sums for retrieval plus a centroid-estimated estimation zone.
 
 ### Algorithm summary (as implemented)
 
-1. **Query moments:** `mu = mean(last T0 queries)`,
+1. **Query moments:** queries use the paper's pre-scaled logit convention
+   (`q` scaled by `1/sqrt(d)`; the API applies no extra scaling). `mu = mean(last T0 queries)`,
    `Sigma = mean(q q^T)`. Robust metric
    `Sigma_rho = Sigma + (rho/d) tr(Sigma) I` (Lemma 4.3) and
    `Sigma_0,rho = Sigma_rho - mu mu^T`; symmetric eigendecomposition yields
@@ -61,8 +62,9 @@ sums for retrieval plus a centroid-estimated estimation zone.
    `cg_iterations` conjugate-gradient steps; output centroids
    `c_j = Sigma_rho^{-1/2} c~_j + kbar`, cluster sizes `n_j`, and value sums
    `sum_{i in C_j} v_i`.
-4. **Selection and attention (Eq. 2):** rank clusters by `q^T c_j`, load whole
-   ranked clusters until the budget in tokens is reached, estimate the next
+4. **Selection and attention (Eq. 2):** rank clusters by `q^T c_j` using the
+   caller-supplied pre-scaled query (no `1/sqrt(d)` is applied inside the API),
+   load whole ranked clusters until the budget in tokens is reached, estimate the next
    `round(m * estimation_zone_fraction)` ranked clusters via
    `Z_hat_j = n_j exp(q^T c_j)` and `N_hat_j = exp(q^T c_j) (sum v_i)`;
    combine with exact attention over retrieved tokens and optional steady

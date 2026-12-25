@@ -7,6 +7,14 @@ Query-Induced Space for Sparse Attention", arXiv:2612.40324 (2026).
 Implements Algorithm 1: Whitened/Sigma_rho k-means with a key-importance
 target term (Eqs. 3, 7, 8), target-weighted centroids solved with conjugate
 gradient, and estimate-aware sparse attention with a cluster index (Eq. 2).
+
+Query-scaling convention: all public entry points expect queries already
+pre-scaled by ``1 / sqrt(d)`` (the paper's logit convention ``<q, k_i>``).
+Neither :meth:`SieveKVIndex.estimate_query_moments`, :meth:`SieveKVIndex.build`,
+nor :meth:`SieveKVIndex.attention` applies a ``1 / sqrt(d)`` factor; unscaled
+queries change the softmax temperature even at full retrieval budget. Queries
+used to estimate moments and moments supplied directly to ``build()`` must
+follow the same scaling convention.
 """
 from __future__ import annotations
 
@@ -173,7 +181,12 @@ class SieveSelection:
 # ANCHOR: SieveKVIndex
 @KV_INDEX.register("sieve")
 class SieveKVIndex(KVIndexABC):
-    """SIEVE sparse-attention KV cluster index and estimate-aware attention."""
+    """SIEVE sparse-attention KV cluster index and estimate-aware attention.
+
+    All queries, query moments, and centroid/key logits use the paper's logit
+    convention ``<q, k>``; callers must pre-scale model queries by
+    ``1 / sqrt(d)``. No extra scaling is applied internally.
+    """
 
     def __init__(self, config: SieveConfig | None = None) -> None:
         self.config = config if config is not None else SieveConfig()
@@ -203,7 +216,11 @@ class SieveKVIndex(KVIndexABC):
         return torch.float32 if device.type == "mps" else torch.float64
 
     def estimate_query_moments(self, recent_queries: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        """Estimate ``(mu, Sigma)`` from the last T0 queries (2-D ``(T, d)``)."""
+        """Estimate ``(mu, Sigma)`` from the last T0 queries (2-D ``(T, d)``).
+
+        ``recent_queries`` must be pre-scaled by ``1 / sqrt(d)`` to match the
+        scaling convention used by :meth:`build` and :meth:`attention`.
+        """
         if recent_queries.ndim != 2:
             raise ValueError("recent_queries must have shape (T, d)")
         t0 = min(self.config.query_moment_tokens, recent_queries.shape[0])
@@ -224,7 +241,12 @@ class SieveKVIndex(KVIndexABC):
         query_mean: torch.Tensor,
         query_second_moment: torch.Tensor,
     ) -> SieveIndex:
-        """Build a SIEVE cluster index for one indexed segment (Algorithm 1)."""
+        """Build a SIEVE cluster index for one indexed segment (Algorithm 1).
+
+        ``query_mean`` and ``query_second_moment`` must be computed from queries
+        pre-scaled by ``1 / sqrt(d)`` (the same convention as
+        :meth:`estimate_query_moments` and :meth:`attention`).
+        """
         if keys.ndim != 2 or values.ndim != 2:
             raise ValueError("keys and values must be 2-D")
         if keys.shape[0] != values.shape[0]:
@@ -402,7 +424,13 @@ class SieveKVIndex(KVIndexABC):
         steady_keys: torch.Tensor | None = None,
         steady_values: torch.Tensor | None = None,
     ) -> torch.Tensor:
-        """Estimate-aware sparse attention output for one query (Eq. 2)."""
+        """Estimate-aware sparse attention output for one query (Eq. 2).
+
+        ``query`` must already be pre-scaled by ``1 / sqrt(d)``: this method
+        applies no attention scale factor, so logits are ``keys @ query`` and
+        centroid logits use the same pre-scaled query. Unscaled model queries
+        would alter the softmax temperature even at full retrieval budget.
+        """
         if not isinstance(index, SieveIndex):
             raise ValueError("index must be a SieveIndex from build()")
         if query.ndim != 1 or keys.ndim != 2 or values.ndim != 2:
