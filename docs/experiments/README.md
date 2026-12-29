@@ -30,3 +30,4 @@ docs/experiments/<short-descriptive-name>/
 | [Lookahead Sparse Attention](lookahead-sparse-attention/README.md) | experimental | FlashMemory-style tiered KV cache + neural memory indexer for ultra-long context |
 | [Just-in-Time Speculative Decoding](just-in-time-speculative/README.md) | experimental | Online kernel-ridge drafter with closed-form add/forget updates |
 | [EmbedKV](embed-kv/README.md) | experimental | Embedded transform KV cache codec (KLT + token DCT + RD bit planes) |
+| [SIEVE Sparse KV Index](sieve-sparse-kv-index/README.md) | experimental | Query-induced target-weighted clustering index for sparse attention |
