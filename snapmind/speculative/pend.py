@@ -135,11 +135,15 @@ class PendVerifier(VerifierABC):
         device = target_logits.device
         work_dtype = torch.float32 if device.type == "mps" else torch.float64
         probs = torch.softmax(target_logits.to(dtype=work_dtype), dim=-1)
-        k = min(2, vocab)
-        top_vals, top_idx = torch.topk(probs, k=k, dim=-1)
-        top1_tokens = [int(v) for v in top_idx[:, 0].tolist()]
-        q1_list = [float(v) for v in top_vals[:, 0].tolist()]
+        # Use logits argmax for token IDs so ties break at the first index,
+        # matching strict greedy verification. topk is only for probability
+        # values (no tied token identity is taken from it).
+        row_ids = torch.arange(gamma + 1, device=device)
+        top1_idx = target_logits.argmax(dim=-1)
+        top1_tokens = [int(v) for v in top1_idx.tolist()]
+        q1_list = [float(v) for v in probs[row_ids, top1_idx].tolist()]
         if vocab > 1:
+            top_vals, _ = torch.topk(probs, k=2, dim=-1)
             q2_list = [float(v) for v in top_vals[:, 1].tolist()]
         else:
             q2_list = [0.0] * (gamma + 1)

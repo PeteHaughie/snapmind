@@ -224,6 +224,10 @@ def speculative_generate_tokens(
     if verifier is None:
         verifier_obj = None
     elif isinstance(verifier, str):
+        # Ensure built-in verifier registrations exist before resolving a
+        # string key in a fresh process.
+        import snapmind.speculative.pend  # noqa: F401
+
         create_kwargs: dict[str, Any] = {}
         if verifier_config is not None:
             create_kwargs["config"] = verifier_config

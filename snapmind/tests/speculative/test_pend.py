@@ -92,6 +92,28 @@ class TestPendContract:
         with pytest.raises(ValueError):
             v.verify(logits, [0, 1], [None])
 
+    def test_string_selection_registers_builtin_verifier_in_fresh_process(self):
+        import subprocess
+        import sys
+        from pathlib import Path
+
+        script = (
+            "from snapmind.speculative.engine import speculative_generate_tokens\n"
+            "try:\n"
+            "    speculative_generate_tokens(object(), [1, 2], 1, object(), verifier='pend')\n"
+            "except ValueError as exc:\n"
+            "    print(str(exc))\n"
+        )
+        repo_root = Path(__file__).resolve().parents[3]
+        proc = subprocess.run(
+            [sys.executable, "-c", script],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+        )
+        assert proc.returncode == 0, proc.stderr
+        assert "model must expose embed and lm_head" in proc.stdout
+
     def test_zero_drafts_emits_bonus(self):
         v = PendVerifier(small_config())
         logits = torch.tensor([[0.0, 2.0, 1.0, 0.0]])
@@ -116,6 +138,23 @@ class TestPendMath:
 
 
 class TestPendVerifier:
+    def test_tied_maxima_use_first_index_like_strict_greedy(self):
+        vocab = 5
+        logits = torch.zeros(2, vocab, dtype=torch.float64)
+        logits[0, 1] = 2.0
+        logits[0, 2] = 2.0
+        logits[0, 3] = 2.0
+        logits[1, 0] = 2.0
+        logits[1, 4] = 2.0
+        res = PendVerifier(small_config()).verify(logits, [1])
+        assert res.accepted == 1
+        assert res.corrected_token == 0
+        assert res.emitted_tokens == [1, 0]
+
+        res_mismatch = PendVerifier(small_config()).verify(logits, [2])
+        assert res_mismatch.accepted == 0
+        assert res_mismatch.corrected_token == 1
+
     def test_all_exact_matches_accept_and_emit_bonus(self):
         vocab = 6
         probs = [
