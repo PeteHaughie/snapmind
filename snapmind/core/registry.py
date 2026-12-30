@@ -113,6 +113,8 @@ INDEXER: Registry = Registry("indexer", expected_type=object)
 """Registry for :class:`~snapmind.layers.indexer.base.IndexerABC` subclasses."""
 DRAFTER: Registry = Registry("drafter", expected_type=object)
 """Registry for :class:`~snapmind.speculative.base.DrafterABC` subclasses."""
+VERIFIER: Registry = Registry("verifier", expected_type=object)
+"""Registry for :class:`~snapmind.speculative.base.VerifierABC` subclasses."""
 # ENDANCHOR: GlobalRegistrySingletons
 
 __all__ = [
@@ -130,5 +132,6 @@ __all__ = [
     "MODEL",
     "INDEXER",
     "DRAFTER",
+    "VERIFIER",
 ]
 # ─── ENDSECTION: Registry ───────────────────────────────

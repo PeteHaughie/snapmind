@@ -179,4 +179,33 @@ class JITDrafterConfig:
 
 
 # ENDANCHOR: JITDrafterConfig
+
+
+# ANCHOR: PendConfig
+@dataclass
+class PendConfig:
+    """Configuration for the PEND concurrent relaxed speculative verifier.
+
+    Paper defaults are task-specific for ``tau_r`` and ``lambda_z``; the
+    paper fixes ``w_max=8``, ``tau_d=0.15`` and ``z0=1.00`` globally.  The
+    defaults below use the GSM8K operating point (tau_r=0.73, lambda_z=1.50)
+    and can be overridden per task (paper operating points: HumanEval+
+    tau_r=0.90/lambda_z=2.50, HotpotQA 0.72/2.00, MT-Bench 0.75/1.50).
+    """
+
+    tau_r: float = 0.73
+    """Local admission threshold for target-relative disagreement r_t."""
+    lambda_z: float = 1.50
+    """Scaling lambda_Z of the required continuation evidence mass."""
+    tau_d: float = 0.15
+    """Continuation-disagreement completion threshold tau_D."""
+    z0: float = 1.0
+    """Base continuation evidence requirement Z_0."""
+    w_max: int = 8
+    """Maximum number of continuation positions examined after the anchor."""
+    epsilon: float = 1e-8
+    """Numerical stabilizer epsilon in normalized continuation disagreement."""
+
+
+# ENDANCHOR: PendConfig
 # ─── ENDSECTION: Config ─────────────────────────────────
