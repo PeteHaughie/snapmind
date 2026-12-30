@@ -72,6 +72,8 @@ class TestPendContract:
             {"z0": 0.0},
             {"w_max": 0},
             {"epsilon": 0.0},
+            {"epsilon": float("inf")},
+            {"epsilon": float("nan")},
         ],
     )
     def test_config_validation(self, overrides):
@@ -154,6 +156,31 @@ class TestPendVerifier:
         res_mismatch = PendVerifier(small_config()).verify(logits, [2])
         assert res_mismatch.accepted == 0
         assert res_mismatch.corrected_token == 1
+
+    def test_verify_avoids_full_vocab_softmax_materialization(self):
+        from torch.utils._python_dispatch import TorchDispatchMode
+
+        class SizeTracker(TorchDispatchMode):
+            def __init__(self) -> None:
+                self.max_numel = 0
+
+            def __torch_dispatch__(self, func, types, args=(), kwargs=None):
+                out = func(*args, **(kwargs or {}))
+                if isinstance(out, torch.Tensor):
+                    self.max_numel = max(self.max_numel, out.numel())
+                return out
+
+        vocab = 128
+        logits = torch.zeros(2, vocab, dtype=torch.float64)
+        logits[0, 4] = 5.0
+        logits[0, 7] = 1.0
+        logits[1, 3] = 4.0
+        tracker = SizeTracker()
+        with tracker:
+            res = PendVerifier(small_config()).verify(logits, [4])
+        assert res.accepted == 1
+        assert res.corrected_token == 3
+        assert tracker.max_numel < logits.numel()
 
     def test_all_exact_matches_accept_and_emit_bonus(self):
         vocab = 6

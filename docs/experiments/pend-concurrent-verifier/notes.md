@@ -51,7 +51,9 @@
 
 - PEND is implemented for greedy decoding only (`temperature > 0` raises);
   paper experiments are greedy as well.
-- Target outputs are softmax(float64) of logits on CPU/CUDA (float32 on MPS).
+- Probability ratios (`q_draft/q_top1`, `q_top2/q_top1`) are computed as
+  `exp(logit - top1_logit)` from selected logits promoted to float64 on
+  CPU/CUDA (float32 on MPS), avoiding full-vocabulary softmax temporaries.
 - Uses direct float comparisons (no implementation comparison tolerance
   specified in paper beyond fixed tolerance; we use direct comparisons).
 - Verification wrapper returns `accepted` committed draft count and corrected

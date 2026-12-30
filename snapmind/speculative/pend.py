@@ -13,6 +13,7 @@ decoding); it does not preserve the exact target sampling distribution.
 """
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
@@ -91,8 +92,8 @@ class PendVerifier(VerifierABC):
             raise ValueError("z0 must be positive")
         if cfg.w_max < 1:
             raise ValueError("w_max must be >= 1")
-        if cfg.epsilon <= 0.0:
-            raise ValueError("epsilon must be positive")
+        if not math.isfinite(cfg.epsilon) or cfg.epsilon <= 0.0:
+            raise ValueError("epsilon must be finite and positive")
 
     def validate_decoding(self, *, temperature: float) -> None:
         if temperature > 0.0:
@@ -137,25 +138,26 @@ class PendVerifier(VerifierABC):
 
         device = target_logits.device
         work_dtype = torch.float32 if device.type == "mps" else torch.float64
-        probs = torch.softmax(target_logits.to(dtype=work_dtype), dim=-1)
         # Use logits argmax for token IDs so ties break at the first index,
-        # matching strict greedy verification. topk is only for probability
-        # values (no tied token identity is taken from it).
+        # matching strict greedy verification. Probability ratios follow from
+        # selected logit differences, avoiding a full-vocabulary float64
+        # promotion/softmax allocation.
         row_ids = torch.arange(gamma + 1, device=device)
         top1_idx = target_logits.argmax(dim=-1)
         top1_tokens = [int(v) for v in top1_idx.tolist()]
-        q1_list = [float(v) for v in probs[row_ids, top1_idx].tolist()]
-        if vocab > 1:
-            top_vals, _ = torch.topk(probs, k=2, dim=-1)
-            q2_list = [float(v) for v in top_vals[:, 1].tolist()]
-        else:
-            q2_list = [0.0] * (gamma + 1)
+        top1_logits = target_logits[row_ids, top1_idx].to(dtype=work_dtype)
         draft_tensor = torch.tensor([int(t) for t in draft_tokens], device=device, dtype=torch.long)
-        q_draft = probs[:gamma][torch.arange(gamma, device=device), draft_tensor]
-        qd_list = [float(v) for v in q_draft.tolist()]
-
-        r_vals = [pend_relative_disagreement(q1_list[t], qd_list[t]) for t in range(gamma)]
-        c_vals = [pend_confidence_weight(q1_list[t], q2_list[t]) for t in range(gamma)]
+        draft_logits = target_logits[:gamma][torch.arange(gamma, device=device), draft_tensor].to(
+            dtype=work_dtype
+        )
+        draft_ratios = torch.exp(draft_logits - top1_logits[:gamma])
+        r_vals = [pend_relative_disagreement(1.0, float(v)) for v in draft_ratios.tolist()]
+        if vocab > 1:
+            top2_logits = torch.topk(target_logits[:gamma], k=2, dim=-1).values[:, 1].to(dtype=work_dtype)
+            top2_ratios = torch.exp(top2_logits - top1_logits[:gamma])
+            c_vals = [pend_confidence_weight(1.0, float(v)) for v in top2_ratios.tolist()]
+        else:
+            c_vals = [pend_confidence_weight(1.0, 0.0) for _ in range(gamma)]
 
         cfg = self.config
         tau_r = float(cfg.tau_r)
