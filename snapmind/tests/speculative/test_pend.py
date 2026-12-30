@@ -74,6 +74,10 @@ class TestPendContract:
             {"epsilon": 0.0},
             {"epsilon": float("inf")},
             {"epsilon": float("nan")},
+            {"lambda_z": float("nan")},
+            {"lambda_z": float("inf")},
+            {"z0": float("nan")},
+            {"z0": float("inf")},
         ],
     )
     def test_config_validation(self, overrides):
@@ -307,6 +311,68 @@ class TestPendVerifier:
         assert res.early_rejected is True
         assert res.accepted == 0
         assert res.corrected_token == 1
+
+    def test_early_rejection_when_optimistic_disagreement_exceeds_tau_d(self):
+        # Anchor pos1 mismatch r=0.4; pos2 mismatch r=0.8 (admitted at equality
+        # with tau_r) with c=0.6 gives N=0.48, Z=0.6, Z_req=1.0, remaining=1.
+        # Evidence mass is still reachable (Z_best=1.6 >= 1.0) but optimistic
+        # disagreement 0.48/(0.6+1) = 0.3 > tau_d=0.25.
+        row0 = [0.3, 0.5, 0.15, 0.05]  # top1 token1, draft token0
+        row1 = [0.1, 0.5, 0.2, 0.2]  # top1 token1, draft token0
+        row2 = [0.1, 0.1, 0.7, 0.1]  # top1 token2, draft token2 (match)
+        row3 = [0.05, 0.05, 0.1, 0.8]  # bonus
+        logits = logits_from_probs([row0, row1, row2, row3])
+        cfg = small_config(tau_r=0.8, tau_d=0.25, z0=1.0, lambda_z=0.0, w_max=2)
+        res = PendVerifier(cfg).verify(logits, [0, 0, 2])
+        assert res.rejected is True
+        assert res.early_rejected is True
+        assert res.accepted == 0
+        assert res.corrected_token == 1
+
+    def test_completion_z_equality_commits_when_disagreement_passes(self):
+        # Anchor pos1 mismatch r=0.1; pos2 match with c=0.5 gives Z=0.5 exactly
+        # equal to Z_req=z0=0.5 and N=0.
+        row0 = [0.45, 0.5, 0.05, 0.0]  # top1 token1, draft token0
+        row1 = [0.3, 0.05, 0.6, 0.05]  # top1 token2, draft token2 (match)
+        row2 = [0.05, 0.05, 0.1, 0.8]  # bonus top1 token3
+        logits = logits_from_probs([row0, row1, row2])
+        cfg = small_config(tau_r=0.8, tau_d=0.5, z0=0.5, lambda_z=0.0, w_max=2)
+        res = PendVerifier(cfg).verify(logits, [0, 2])
+        assert res.rejected is False
+        assert res.accepted == 2
+        assert res.corrected_token == 3
+        assert res.completed_mismatches == 1
+
+    def test_optimistic_mass_equality_is_not_early_rejected(self):
+        # At t=2: Z=0.5, remaining=1, Z_best=1.5 exactly equals Z_req=1.5 and
+        # d_best=0, so the strict '< Z_req' check must not early-reject.
+        row0 = [0.45, 0.5, 0.05, 0.0]  # top1 token1, draft token0
+        row1 = [0.3, 0.05, 0.6, 0.05]  # top1 token2, draft token2 (match, c=0.5)
+        row2 = one_hot_row(4, 3, prob=0.9, second_prob=0.02)  # match token3
+        row3 = [0.05, 0.05, 0.1, 0.8]  # bonus
+        logits = logits_from_probs([row0, row1, row2, row3])
+        cfg = small_config(tau_r=0.8, tau_d=0.5, z0=1.5, lambda_z=0.0, w_max=2)
+        res = PendVerifier(cfg).verify(logits, [0, 2, 3])
+        assert res.rejected is True
+        assert res.early_rejected is False
+        assert res.accepted == 0
+        assert res.corrected_token == 1
+
+    def test_sufficient_evidence_mass_failing_completion_disagreement_stays_pending(self):
+        # Anchor pos1 mismatch r=0.2, Z_req=0.1. Pos2 mismatch r=0.6, c=0.6:
+        # Z=0.6 >= Z_req but D=0.36/(0.6+eps)=0.6 > tau_d=0.5, so the anchor
+        # must not complete before the boundary rejects it.
+        row0 = [0.4, 0.5, 0.05, 0.05]  # top1 token1, draft token0
+        row1 = [0.2, 0.5, 0.2, 0.1]  # top1 token1, draft token0
+        row2 = [0.05, 0.05, 0.1, 0.8]  # bonus
+        logits = logits_from_probs([row0, row1, row2])
+        cfg = small_config(tau_r=0.8, tau_d=0.5, z0=0.1, lambda_z=0.0, w_max=2)
+        res = PendVerifier(cfg).verify(logits, [0, 0])
+        assert res.rejected is True
+        assert res.early_rejected is False
+        assert res.accepted == 0
+        assert res.completed_mismatches == 0
+        assert res.max_concurrent_pending == 2
 
     def test_later_gate_failure_rejects_earlier_anchor(self):
         # anchor pos1 admitted mismatch: top1 token1, draft token0 r=0.1

@@ -205,10 +205,17 @@ def speculative_generate_tokens(
 ) -> list[int]:
     """Generate tokens with chain speculation and online drafter updates.
 
-    ``temperature <= 0`` performs exact greedy speculative decoding; with an
-    exact drafter update rule and causal verification the returned tokens match
-    sequential greedy decoding.  For ``temperature > 0`` standard speculative
-    sampling is used, preserving the target distribution.
+    With the default ``verifier=None`` (strict verification), ``temperature <= 0``
+    performs exact greedy speculative decoding; with an exact drafter update
+    rule and causal verification the returned tokens match sequential greedy
+    decoding.  For ``temperature > 0`` standard speculative sampling is used,
+    preserving the target distribution.
+
+    A custom ``verifier`` (a :class:`VerifierABC` instance or registry key)
+    defines its own acceptance behavior and decoding constraints; its
+    ``validate_decoding(temperature=...)`` hook is called before prefill.
+    Relaxed verifiers such as ``"pend"`` are greedy-only and do not preserve the
+    strict greedy-equivalence or target-sampling distribution guarantees above.
     """
     if max_new_tokens < 0:
         raise ValueError("max_new_tokens must be non-negative")

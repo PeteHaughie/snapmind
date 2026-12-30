@@ -84,12 +84,12 @@ class PendVerifier(VerifierABC):
     def _validate_config(cfg: PendConfig) -> None:
         if not (0.0 < cfg.tau_r < 1.0):
             raise ValueError("tau_r must be in (0, 1)")
-        if cfg.lambda_z < 0.0:
-            raise ValueError("lambda_z must be non-negative")
+        if not math.isfinite(cfg.lambda_z) or cfg.lambda_z < 0.0:
+            raise ValueError("lambda_z must be finite and non-negative")
         if not (0.0 <= cfg.tau_d <= 1.0):
             raise ValueError("tau_d must be in [0, 1]")
-        if cfg.z0 <= 0.0:
-            raise ValueError("z0 must be positive")
+        if not math.isfinite(cfg.z0) or cfg.z0 <= 0.0:
+            raise ValueError("z0 must be finite and positive")
         if cfg.w_max < 1:
             raise ValueError("w_max must be >= 1")
         if not math.isfinite(cfg.epsilon) or cfg.epsilon <= 0.0:
