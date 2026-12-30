@@ -93,7 +93,7 @@ extension point (ADR 010) and can be selected in `speculative_generate_tokens`.
   benchmark harness; CPU Python loop only. MPS uses float32 probabilities
   (float64 unsupported on MPS).
 - Default task-specific operating points vary by benchmark; config defaults
-  pick GSMS8K values (`tau_r=0.73`, `lambda_z=1.5`) and must be tuned/selected
+  pick GSM8K values (`tau_r=0.73`, `lambda_z=1.5`) and must be tuned/selected
   for deployment.
 
 ## Status
