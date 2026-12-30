@@ -482,6 +482,102 @@ class TestPendEngineIntegration:
             )
         assert prefill_called is False
 
+    def test_pend_commits_known_mismatched_draft_in_engine(self):
+        from types import SimpleNamespace
+
+        vocab = 5
+        d_model = 4
+
+        def probs_row(probs):
+            return logits_from_probs(probs)
+
+        schedule = torch.zeros(8, vocab, dtype=torch.float64)
+        schedule[0] = probs_row([0.2, 0.2, 0.2, 0.2, 0.2])
+        schedule[1] = probs_row([0.2, 0.2, 0.2, 0.2, 0.2])
+        # Prefill last position yields next_token=0.
+        schedule[2] = probs_row([0.9, 0.025, 0.025, 0.025, 0.025])
+        # Row 0 verifies draft d0=1 against top1=3: r=0.1 admitted mismatch.
+        schedule[3] = probs_row([0.0, 0.45, 0.0, 0.5, 0.05])
+        # Row 1 verifies draft d1=2 match with c=1-0.05/0.9, completing d0.
+        schedule[4] = probs_row([0.05, 0.0, 0.9, 0.0, 0.05])
+        # Bonus top-1 after both drafts committed.
+        schedule[5] = probs_row([0.025, 0.025, 0.025, 0.025, 0.9])
+
+        class Head(torch.nn.Module):
+            def __init__(self) -> None:
+                super().__init__()
+                self.weight = torch.nn.Parameter(torch.zeros(vocab, d_model))
+
+            def forward(self, x):
+                if x.ndim == 1:
+                    token = int(round(float(x[0].item())))
+                    logits = torch.full((vocab,), -10.0, dtype=x.dtype, device=x.device)
+                    logits[token] = 10.0
+                    return logits
+                return torch.zeros(*x.shape[:-1], vocab, dtype=x.dtype, device=x.device)
+
+        class ScheduleModel(torch.nn.Module):
+            def __init__(self) -> None:
+                super().__init__()
+                self.config = SimpleNamespace(n_layers=1)
+                self.embed = torch.nn.Embedding(vocab, d_model)
+                self.lm_head = Head()
+                self.schedule = schedule
+
+            def forward(self, tokens, kv_cache=None, position_ids=None):
+                if position_ids is not None:
+                    positions = [int(p) for p in position_ids[0].tolist()]
+                else:
+                    positions = list(range(tokens.shape[1]))
+                hidden = torch.zeros(1, tokens.shape[1], d_model)
+                self.lm_head(hidden)
+                return torch.stack([self.schedule[p] for p in positions], dim=0).unsqueeze(0)
+
+        class FixedDrafter:
+            def __init__(self) -> None:
+                self.calls = 0
+                self.config = SimpleNamespace(draft_length=2)
+
+            def reset(self) -> None:
+                self.calls = 0
+
+            def calibrate_prompt(self, hidden, prompt_tokens, embedding_matrix) -> None:
+                return None
+
+            def predict_features(self, parent_features, token_id):
+                token = [1, 2][self.calls % 2]
+                self.calls += 1
+                feature = torch.zeros(d_model, dtype=torch.float32)
+                feature[0] = float(token)
+                return feature
+
+            def update(self, accepted_pairs, rejected_pairs) -> None:
+                return None
+
+        model = ScheduleModel().eval()
+        verifier_config = PendConfig(tau_r=0.8, lambda_z=0.0, tau_d=0.5, z0=0.4, w_max=2)
+        out = speculative_generate_tokens(
+            model,
+            [1, 2, 3],
+            4,
+            FixedDrafter(),
+            temperature=0.0,
+            max_draft_len=2,
+            verifier=PendVerifier(verifier_config),
+        )
+        # PEND commits mismatch d0=1, then d1=2, and emits bonus token 4.
+        assert out == [0, 1, 2, 4]
+        strict_out = speculative_generate_tokens(
+            model,
+            [1, 2, 3],
+            4,
+            FixedDrafter(),
+            temperature=0.0,
+            max_draft_len=2,
+        )
+        # Strict verification rejects d0 and emits correction 3 instead.
+        assert strict_out == [0, 3, 2, 4]
+
     def test_pend_verifier_instance_runs_in_engine(self):
         torch.manual_seed(0)
         cfg = ModelConfig(
