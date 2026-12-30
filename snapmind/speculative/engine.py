@@ -234,6 +234,8 @@ def speculative_generate_tokens(
         verifier_obj = VERIFIER.create(verifier, **create_kwargs)
     else:
         verifier_obj = verifier
+    if verifier_obj is not None:
+        verifier_obj.validate_decoding(temperature=temperature)
 
     embed = getattr(model, "embed", None)
     head = getattr(model, "lm_head", None)

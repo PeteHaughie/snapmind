@@ -94,6 +94,10 @@ class PendVerifier(VerifierABC):
         if cfg.epsilon <= 0.0:
             raise ValueError("epsilon must be positive")
 
+    def validate_decoding(self, *, temperature: float) -> None:
+        if temperature > 0.0:
+            raise ValueError("PEND verifier supports greedy decoding only (temperature <= 0)")
+
     def verify(
         self,
         target_logits: torch.Tensor,
@@ -109,8 +113,7 @@ class PendVerifier(VerifierABC):
         for ``t < V``; the last row yields the bonus token after all drafts.
         PEND is defined for greedy decoding (``temperature <= 0``).
         """
-        if temperature > 0.0:
-            raise ValueError("PEND verifier supports greedy decoding only (temperature <= 0)")
+        self.validate_decoding(temperature=temperature)
         gamma = len(draft_tokens)
         if target_logits.ndim != 2:
             raise ValueError("target_logits must have shape (len(draft_tokens) + 1, vocab)")

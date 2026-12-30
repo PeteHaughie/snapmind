@@ -350,6 +350,45 @@ class TestPendEngineIntegration:
         )
         assert out == baseline
 
+    def test_pend_rejects_positive_temperature_before_prefill(self, monkeypatch):
+        torch.manual_seed(0)
+        cfg = ModelConfig(
+            model_type="gpt2",
+            d_model=32,
+            n_heads=4,
+            n_layers=2,
+            d_ff=64,
+            vocab_size=64,
+            max_seq_len=128,
+            norm_eps=1e-5,
+            attention_type="sdpa",
+            pe_type="learned",
+            norm_type="layernorm",
+            activation_type="gelu",
+            kv_cache_type="naive",
+        )
+        model = GPT2Model(cfg).eval()
+        prefill_called = False
+        orig_forward = model.forward
+
+        def tracking_forward(*args, **kwargs):
+            nonlocal prefill_called
+            prefill_called = True
+            return orig_forward(*args, **kwargs)
+
+        monkeypatch.setattr(model, "forward", tracking_forward)
+        drafter = JITDrafter(cfg.d_model, JITDrafterConfig(draft_length=2), device="cpu")
+        with pytest.raises(ValueError, match="greedy decoding only"):
+            speculative_generate_tokens(
+                model,
+                [1, 2, 3],
+                1,
+                drafter,
+                temperature=0.8,
+                verifier="pend",
+            )
+        assert prefill_called is False
+
     def test_pend_verifier_instance_runs_in_engine(self):
         torch.manual_seed(0)
         cfg = ModelConfig(

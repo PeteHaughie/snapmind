@@ -60,6 +60,15 @@ class VerificationResult:
 class VerifierABC(abc.ABC):
     """Base class for speculative-decoding verification policies."""
 
+    def validate_decoding(self, *, temperature: float) -> None:
+        """Validate decoding parameters before generation starts.
+
+        Subclasses whose verification only supports some decoding modes (for
+        example greedy-only verification) override this to raise ``ValueError``
+        up front instead of failing at the first verification call.
+        """
+        return None
+
     @abc.abstractmethod
     def verify(
         self,
