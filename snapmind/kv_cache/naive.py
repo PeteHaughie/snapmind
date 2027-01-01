@@ -2,12 +2,12 @@
 import torch
 
 from snapmind.core.registry import KV_CACHE
-from snapmind.kv_cache.base import KVCacheABC
+from snapmind.kv_cache.base import CheckpointableKVCacheABC
 
 
 # ANCHOR: NaiveKVCache
 @KV_CACHE.register("naive")
-class NaiveKVCache(KVCacheABC):
+class NaiveKVCache(CheckpointableKVCacheABC):
     def __init__(self, max_seq_len: int, n_layers: int, n_heads: int, head_dim: int):
         self.max_seq_len = max_seq_len
         self.n_layers = n_layers
@@ -65,6 +65,26 @@ class NaiveKVCache(KVCacheABC):
 
     def layer_dicts(self) -> dict[int, dict[str, torch.Tensor | None]]:
         return self._caches
+
+    @staticmethod
+    def _clone_state(
+        state: dict[int, dict[str, torch.Tensor | None]],
+    ) -> dict[int, dict[str, torch.Tensor | None]]:
+        return {
+            i: {name: (tensor.clone() if tensor is not None else None) for name, tensor in layer.items()}
+            for i, layer in state.items()
+        }
+
+    def snapshot(self) -> dict[int, dict[str, torch.Tensor | None]]:
+        if getattr(self, "_advance_active", False):
+            raise RuntimeError("cannot snapshot an unresolved tentative advance")
+        return self._clone_state(self._caches)
+
+    def restore(self, handle: dict[int, dict[str, torch.Tensor | None]]) -> None:
+        self._caches = self._clone_state(handle)
+
+    def fork(self, handle: dict[int, dict[str, torch.Tensor | None]]) -> dict[int, dict[str, torch.Tensor | None]]:
+        return self._clone_state(handle)
 
 
 # ENDANCHOR: NaiveKVCache

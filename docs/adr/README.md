@@ -18,6 +18,11 @@ This directory documents every significant architectural decision for snapmind.
 | 010 | [Speculative Verifier Extension Point](010-speculative-verifier-extension.md) | Proposed |
 | 011 | [Sparse KV-Index Extension Point](011-sieve-kv-index-extension.md) | Proposed |
 | 012 | [LoFaR Band-Aware Attention Scoring Extension](012-lofar-rope-extension.md) | Proposed |
+| 013 | [Prefix Cache as Shared, Path-Keyed State](013-prefix-cache-shared-state.md) | Accepted |
+| 014 | [Tentative Advances and Checkpointable KV Caches](014-tentative-advances-and-checkpoints.md) | Accepted |
+| 015 | [Documentation Ownership and Module Contracts](015-documentation-ownership-and-contracts.md) | Accepted |
+| 016 | [Greedy Speculative Decoding Seam](016-greedy-speculative-decoding.md) | Accepted |
+| 017 | [Grammar-Constrained Sampling and Chunk-Invariant Chat Streaming](017-grammar-and-chunk-invariant-chat.md) | Accepted |
 
 ## Template
 
@@ -37,6 +42,10 @@ Why this decision is needed, what constraints apply, alternatives considered.
 ## Decision
 
 What was decided and why.
+
+## Invariants
+
+What must never be false after this change (testable properties, boundaries, safety rules).
 
 ## Consequences
 

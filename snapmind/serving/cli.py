@@ -126,6 +126,30 @@ def cmd_list(args: argparse.Namespace):
 # ENDANCHOR: cmd_list
 
 
+# ANCHOR: cmd_plan
+def cmd_plan(args: argparse.Namespace):
+    from snapmind.core.planning import format_bytes, plan_memory
+
+    arch = ARCHITECTURE.get(args.model)
+    budget_bytes = int(args.budget_mb * 1024 * 1024) if args.budget_mb is not None else None
+    plan = plan_memory(arch, seq_len=args.seq_len, dtype=args.dtype, budget_bytes=budget_bytes)
+
+    print(f"Model: {plan.model} (seq_len={plan.seq_len}, dtype={plan.dtype})")
+    print(f"  Weights:   {format_bytes(plan.weights_bytes)} ({plan.weights_bytes:,} bytes)")
+    print(f"  KV cache:  {format_bytes(plan.kv_cache_bytes)} ({plan.kv_cache_bytes:,} bytes)")
+    print(f"  Total:     {format_bytes(plan.total_bytes)} ({plan.total_bytes:,} bytes)")
+    if plan.budget_bytes is None:
+        print("  Budget:    not specified (fit: unknown)")
+    else:
+        verdict = "fits" if plan.fits else "does not fit"
+        print(f"  Budget:    {format_bytes(plan.budget_bytes)} ({verdict})")
+    for note in plan.notes:
+        print(f"  Note: {note}")
+
+
+# ENDANCHOR: cmd_plan
+
+
 # ANCHOR: main
 def main() -> None:
     parser = argparse.ArgumentParser(prog="snapmind", description="snapmind — transformer inference framework")
@@ -152,6 +176,13 @@ def main() -> None:
 
     p_list = sub.add_parser("list", help="List known model architectures")
     p_list.set_defaults(func=cmd_list)
+
+    p_plan = sub.add_parser("plan", help="Estimate memory fit from model config (no weight loading)")
+    p_plan.add_argument("--model", default="gpt2", choices=model_names)
+    p_plan.add_argument("--seq-len", type=int, default=None, help="Sequence length (default: model max_seq_len)")
+    p_plan.add_argument("--dtype", default="bfloat16", choices=["float32", "float16", "bfloat16"])
+    p_plan.add_argument("--budget-mb", type=float, default=None, help="Memory budget in MiB")
+    p_plan.set_defaults(func=cmd_plan)
 
     parsed = parser.parse_args()
     parsed.func(parsed)

@@ -10,7 +10,7 @@ snapmind is the opposite: **everything is a plugin**. Want to test a sentence-le
 
 ## Status
 
-Phase 4 complete (serving + polish). Lookahead Sparse Attention (FlashMemory-style) implemented and trained. EmbedKV embedded KV-cache codec, JIT speculative drafter, PEND concurrent verifier, SIEVE sparse KV index, and LoFaR RoPE extension added (all experimental).
+Phase 4 complete (serving + polish). Lookahead Sparse Attention (FlashMemory-style) implemented and trained. EmbedKV embedded KV-cache codec, JIT speculative drafter, PEND concurrent verifier, SIEVE sparse KV index, LoFaR RoPE extension, prefix cache, checkpointable KV caches, speculative decoding, grammar-constrained sampling, chunk-invariant chat streaming, and memory-fit planner added (experimental unless noted). 758 tests (including property-based), clean lint + type check.
 
 ## Features
 
@@ -29,8 +29,14 @@ Phase 4 complete (serving + polish). Lookahead Sparse Attention (FlashMemory-sty
 - **PEND concurrent verifier (experimental)** — registry-based relaxed speculative verifier (`VERIFIER`, key `pend`) with target-relative admission, confidence-weighted shared evidence, concurrent pending mismatches, and bounded-window early rejection.
 - **Lookahead Sparse Indexer** — dual-encoder neural memory indexer (FlashMemory-style) with decoupled training on PG-19; sigmoid-gated matching scores for KV chunk selection.
 - **SIEVE sparse KV index (experimental)** — registry-based cluster index (`KV_INDEX`, key `sieve`) with query-induced robust metric, target-weighted Lloyd clustering, CG centroids, and estimate-aware sparse attention.
-- **Property-based tests** — 49 hypothesis tests fuzzing samplers, config, registry, attention masks, and KV cache invariants.
-- **Benchmark corpus** — standardised prompt corpus and runner for KV cache performance measurement (TTFT, decode throughput, memory).
+- **Prefix cache (opt-in)** — path-keyed shared KV blocks with exact-block hits, reference-sharing, and worth-based eviction (`PrefixCache` passed to `GenerateEngine`).
+- **Checkpointable KV caches** — optional `CheckpointableKVCacheABC` with snapshot/restore/fork and tentative `advance()` commit/abort (naive + paged implemented).
+- **Speculative decoding (experimental)** — swappable `SpeculatorABC` drafter plugin, single `accept_prefix` rule, greedy-only tentative verification on `NaiveKVCache`, and suffix causal masks for correct multi-token cached forwards.
+- **Grammar-constrained sampling (experimental)** — `GrammarABC` registry with pure-Python regex NFA base, `ConstrainedSampler` decorator, and optional `grammar` request field.
+- **Chunk-invariant chat streaming** — prepared requests own prompt/sampler/grammar/stops/limits; bounded-lookbehind stop matching; `stop` vs `length` finish reasons; token-based usage.
+- **Memory-fit planner** — `snapmind plan` estimates weights + KV cache bytes from config on a meta device, no weight loading.
+- **Property-based tests** — Hypothesis tests fuzzing samplers, config, registry, attention masks, prefix sharing, and KV cache invariants.
+- **Benchmark corpus** — hash-locked prompt corpus and runner with provenance columns, plus alternating-round A/B comparison that reports sub-noise deltas as `below noise` (TTFT, decode throughput, memory).
 
 ## Quick Start
 
@@ -43,6 +49,9 @@ uv run python -m snapmind.serving.cli serve --model llama --port 8000
 
 # List available models
 uv run python -m snapmind.serving.cli list
+
+# Estimate memory fit without loading weights
+uv run python -m snapmind.serving.cli plan --model gpt2 --dtype bfloat16 --budget-mb 1024
 ```
 
 Or in Python:
@@ -93,6 +102,7 @@ snapmind's architecture draws from several projects:
 - **Modular (MAX + Mojo)** — the [Modular Platform](https://github.com/modular/modular) demonstrated three patterns that influenced snapmind's evolution: (1) a `SupportedArchitecture` dataclass pattern that separates architecture metadata from model implementation, keeping registration concerns cleanly decoupled; (2) a composite config model that auto-routes CLI flags to sub-configs (sampling, runtime, profiling); and (3) per-architecture weight format adapters for loading from multiple checkpoint formats.
 - **Comment Anchors (VSCode)** — SECTION/ANCHOR markers for AI-navigable source code, inspired by VSCode comment anchor extensions.
 - **CLAUDE.md / MADR** — Memory files, agent configuration, and Architecture Decision Records for persistent agent context and structured decision logging.
+- **Magnitude** — Its local inference engine (path-keyed prefix cache, logical-vs-physical KV state, speculative seam, prepared chat contracts, measurement discipline) informed SnapMind's `PrefixCache`, checkpointable KV caches, speculative decoding seam, grammar/stream parser contracts, and benchmark provenance/A-B tooling; see [`docs/research/magnitude.md`](docs/research/magnitude.md).
 
 ## AI Collaboration
 
@@ -103,6 +113,7 @@ snapmind is designed for AI-assisted engineering. The codebase uses structured m
 - **`docs/adr/`** — Architecture Decision Records prevent contradictory decisions across sessions
 - **`docs/experiments/`** — Every paper-based implementation logged with status, results, and rejection reason
 - **`docs/benchmarks/`** — Standardised prompt corpus, runner, and per-model results for KV cache performance measurement
+- **`docs/research/`** — Primary-source notes on external projects (ranked borrowables + what not to copy)
 - **`.agents/`** — Tool-specific instructions for AI coding agents
 - **`MEMORY.md`** — Persistent session context so agents don't lose focus between invocations
 
@@ -121,8 +132,9 @@ snapmind/
 ├── loaders/       # Weight format loaders
 ├── serving/       # CLI and HTTP server
 ├── docs/
-│   ├── adr/       # Architecture Decision Records
+│   ├── adr/       # Architecture Decision Records (with Invariants)
 │   ├── experiments/  # One folder per tested paper/idea
+│   ├── research/     # Primary-source notes on external projects
 │   └── benchmarks/   # Corpus, runner, and results for KV cache measurement
 └── MEMORY.md      # Session-persistent agent context
 ```

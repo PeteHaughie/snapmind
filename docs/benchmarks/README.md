@@ -29,6 +29,16 @@ The prompt corpus in [`corpus.json`](corpus.json) contains passages of varying l
 
 Actual token counts depend on the tokenizer and are recorded in each run's TSV.
 
+Each corpus entry is hash-locked with a `sha256` of its prompt text; the runner refuses to run
+against a modified corpus.
+
+### Provenance
+
+Every TSV row produced by the runner includes: `dtype`, `device`, `torch_version`, `git_sha`,
+`warmup`, `samples`, `decode_steps`, and `timestamp` (UTC ISO-8601), in addition to the geometry
+and metric columns. Legacy files such as `results/gpt2.tsv` predate these columns and are kept as
+historical records.
+
 ### Runner
 
 Use `scripts/benchmark.py` from the project root:
@@ -47,6 +57,17 @@ python scripts/benchmark.py --output docs/benchmarks/results/run.tsv
 python scripts/benchmark.py --warmup 5 --samples 10 --decode-steps 20
 ```
 
+### A/B comparison
+
+`scripts/benchmark.py ab` checks out both git refs into temporary worktrees, runs them alternately
+on the same host (base→candidate on even rounds, candidate→base on odd rounds), takes each
+metric's median over rounds, and reports any difference smaller than the noise bound
+(max of the half-spreads of either side and any reported interval) as `below noise`:
+
+```bash
+python scripts/benchmark.py ab --base-ref main --candidate-ref my-branch --rounds 3
+```
+
 ## Results
 
 ### GPT-2 (124M, random bf16 weights, CPU)
@@ -60,7 +81,8 @@ python scripts/benchmark.py --warmup 5 --samples 10 --decode-steps 20
 | t256 | 208 | 427.26ms | 69.5 | 7.66 |
 | t512 | 359 | 1254.79ms | 66.2 | 12.97 |
 
-Full TSV: [`results/gpt2.tsv`](results/gpt2.tsv)
+Full TSV: [`results/gpt2.tsv`](results/gpt2.tsv) (pre-provenance; rerun with the current runner
+to record git SHA, dtype, device, torch version, and sample counts).
 
 ### Interpreting
 

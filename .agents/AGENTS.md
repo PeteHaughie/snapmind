@@ -10,8 +10,9 @@ snapmind is a modular pure-Python transformer inference framework. Every compone
 - **Per-file models**: One file per architecture (gpt2.py, llama.py, etc.).
 - **ABCs**: Every component type has an ABC in a `base.py` file proving its contract.
 - **SECTION/ANCHOR**: Source code uses `# ─── SECTION: ───` and `# ANCHOR:` markers for AI navigation.
-- **ADRs**: All significant decisions in `docs/adr/`.
-- **Experiments**: Paper-based implementations logged in `docs/experiments/<name>/`.
+- **ADRs**: All significant decisions in `docs/adr/` (include an `## Invariants` section).
+- **Experiments**: Paper-based implementations logged in `docs/experiments/<name>/` (include conditions and what the result does not show).
+- **Research**: External-project notes from primary sources in `docs/research/<project>.md`.
 
 ## Codebase Structure
 
@@ -33,6 +34,23 @@ snapmind/
 ├── tests/          # All tests (206+ tests across 4 categories)
 └── .agents/        # Framework-specific agent config
 ```
+
+## Working Principles
+
+- **Widest first**: fix the shared root cause, not a call site.
+- **One owner per responsibility**: config/registry/ABC owns its contract; documentation states scope.
+- **Defaults vs tuning**: predictable choices belong in defaults; tuning requires both reason and evidence.
+- **No pruning without evidence**: a change justified by "feels better" is not done.
+
+## Checks (cheapest first)
+
+Run only the check that answers your question; validate in batches, correctness before timing:
+
+1. Read/reason about the code.
+2. Targeted unit test (fast, no downloads).
+3. Full test suite (`uv run pytest -q`).
+4. Lint + types (`uv run ruff check .`, `uv run mypy snapmind`).
+5. Benchmark only when the question is performance (`scripts/benchmark.py`, A/B for refs).
 
 ## Post-Cycle Requirements
 

@@ -117,6 +117,10 @@ VERIFIER: Registry = Registry("verifier", expected_type=object)
 """Registry for :class:`~snapmind.speculative.base.VerifierABC` subclasses."""
 KV_INDEX: Registry = Registry("kv_index", expected_type=object)
 """Registry for :class:`~snapmind.layers.indexer.base.KVIndexABC` subclasses."""
+SPECULATOR: Registry = Registry("speculator", expected_type=object)
+"""Registry for :class:`~snapmind.engine.speculative.SpeculatorABC` subclasses."""
+GRAMMAR: Registry = Registry("grammar", expected_type=object)
+"""Registry for :class:`~snapmind.sampling.grammar.GrammarABC` subclasses."""
 # ENDANCHOR: GlobalRegistrySingletons
 
 __all__ = [
@@ -136,5 +140,7 @@ __all__ = [
     "DRAFTER",
     "VERIFIER",
     "KV_INDEX",
+    "SPECULATOR",
+    "GRAMMAR",
 ]
 # ─── ENDSECTION: Registry ───────────────────────────────

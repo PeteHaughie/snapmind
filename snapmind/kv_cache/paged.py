@@ -2,12 +2,12 @@
 import torch
 
 from snapmind.core.registry import KV_CACHE
-from snapmind.kv_cache.base import KVCacheABC
+from snapmind.kv_cache.base import CheckpointableKVCacheABC
 
 
 # ANCHOR: PagedKVCache
 @KV_CACHE.register("paged")
-class PagedKVCache(KVCacheABC):
+class PagedKVCache(CheckpointableKVCacheABC):
     def __init__(
         self,
         max_seq_len: int,
@@ -143,6 +143,39 @@ class PagedKVCache(KVCacheABC):
             else:
                 result[i] = {"k": k, "v": v}
         return result
+
+    def _clone_state(self, state: dict) -> dict:
+        return {
+            "k_buffer": state["k_buffer"].clone(),
+            "v_buffer": state["v_buffer"].clone(),
+            "free_blocks": set(state["free_blocks"]),
+            "block_tables": [list(bt) for bt in state["block_tables"]],
+            "slot_counts": list(state["slot_counts"]),
+        }
+
+    def snapshot(self) -> dict:
+        if getattr(self, "_advance_active", False):
+            raise RuntimeError("cannot snapshot an unresolved tentative advance")
+        return self._clone_state(
+            {
+                "k_buffer": self._k_buffer,
+                "v_buffer": self._v_buffer,
+                "free_blocks": self._free_blocks,
+                "block_tables": self._block_tables,
+                "slot_counts": self._slot_counts,
+            }
+        )
+
+    def restore(self, handle: dict) -> None:
+        state = self._clone_state(handle)
+        self._k_buffer = state["k_buffer"]
+        self._v_buffer = state["v_buffer"]
+        self._free_blocks = state["free_blocks"]
+        self._block_tables = state["block_tables"]
+        self._slot_counts = state["slot_counts"]
+
+    def fork(self, handle: dict) -> dict:
+        return self._clone_state(handle)
 
 
 # ENDANCHOR: PagedKVCache
