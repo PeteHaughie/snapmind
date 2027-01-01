@@ -56,7 +56,13 @@ class GroupedQueryAttention(AttentionABC):
         k = self._split_heads(self.k_proj(x), self.n_kv_heads)
         v = self._split_heads(self.v_proj(x), self.n_kv_heads)
 
-        if self.pe is not None:
+        custom_pe = self.pe is not None and getattr(self.pe, "uses_custom_attention_scores", False)
+        cached_len = 0
+        if kv_cache is not None:
+            cached_k = kv_cache["k"]
+            cached_len = 0 if cached_k is None else int(cached_k.shape[-2])
+
+        if self.pe is not None and not custom_pe:
             q, k = self.pe.apply_to_qk(q, k, position_ids)
 
         if kv_cache is not None:
@@ -71,7 +77,44 @@ class GroupedQueryAttention(AttentionABC):
             v = v.repeat_interleave(self.n_rep, dim=1)
 
         scale = self.head_dim**-0.5
-        attn = torch.matmul(q, k.transpose(-2, -1)) * scale
+        if custom_pe:
+            assert self.pe is not None
+            compute_scores = getattr(self.pe, "compute_attention_scores", None)
+            if compute_scores is None:
+                raise TypeError("custom PE must implement compute_attention_scores")
+            q_len = int(q.shape[-2])
+            batch = int(q.shape[0])
+            device = q.device
+            if position_ids is not None:
+                q_positions = position_ids.to(device=device, dtype=torch.long)
+                if q_positions.ndim == 1:
+                    if q_positions.numel() != q_len:
+                        raise ValueError("position_ids length must match query length")
+                    q_positions = q_positions.unsqueeze(0).expand(batch, q_len)
+                elif q_positions.ndim == 2:
+                    if q_positions.shape[1] != q_len or q_positions.shape[0] not in (1, batch):
+                        raise ValueError("position_ids must have shape (batch, query_length)")
+                    if q_positions.shape[0] == 1:
+                        q_positions = q_positions.expand(batch, q_len)
+                else:
+                    raise ValueError("position_ids must be 1-D or 2-D")
+            else:
+                q_positions = (
+                    torch.arange(cached_len, cached_len + q_len, device=device)
+                    .unsqueeze(0)
+                    .expand(batch, q_len)
+                )
+            if cached_len == 0:
+                key_positions = q_positions
+            else:
+                cached_positions = (
+                    torch.arange(cached_len, device=device).unsqueeze(0).expand(batch, cached_len)
+                )
+                key_positions = torch.cat([cached_positions, q_positions], dim=1)
+            logits = compute_scores(q, k, q_positions, key_positions, mask=mask)
+            attn = logits * scale
+        else:
+            attn = torch.matmul(q, k.transpose(-2, -1)) * scale
 
         if mask is not None:
             attn = attn + mask.to(attn.dtype)
@@ -79,7 +122,7 @@ class GroupedQueryAttention(AttentionABC):
         attn_weights = F.softmax(attn, dim=-1)
         attn_weights = F.dropout(attn_weights, p=self.dropout, training=self.training)
 
-        out = torch.matmul(attn_weights, v)
+        out = torch.matmul(attn_weights.to(dtype=v.dtype), v)
         out = self._merge_heads(out)
         out = self.out_proj(out)
         return out, attn_weights

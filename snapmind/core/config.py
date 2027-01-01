@@ -2,6 +2,35 @@
 from dataclasses import asdict, dataclass, field
 
 
+# ANCHOR: LoFARConfig
+@dataclass
+class LoFARConfig:
+    """Configuration for the LoFaR (Low-Frequency Far-field RoPE) encoding.
+
+    Mirrors arXiv:2612.50938: near-field window L_n, first low-frequency band
+    j_s (low bands are j >= j_s), far-field sink-pivot strength c, offset
+    delta (in sqrt(d) logit units), sink count n_s, and the model's training
+    length L used by Eq. 8.  Values are model-specific in the paper; defaults
+    match the Llama-3-8B setting from Table 7.
+    """
+
+    window_near: int = 1024
+    """Near-field window L_n; far-field keys have distance > window_near."""
+    first_low_band: int = 32
+    """First low-frequency RoPE band index j_s (bands j >= j_s are kept far)."""
+    strength_c: float = 1.0
+    """Sink-pivot scaling strength c in Eq. 8."""
+    offset_delta: float = 2.0
+    """Far-field pivot offset delta (paper: pivot b(m) - delta * sqrt(d))."""
+    num_sinks: int = 128
+    """Number of leading sink tokens n_s used as the logit reference."""
+    training_length: int = 8192
+    """Model training window L used in lambda(m) = 1 + c(max(1, ln m / ln L) - 1)."""
+
+
+# ENDANCHOR: LoFARConfig
+
+
 # ANCHOR: ModelConfig
 @dataclass
 class ModelConfig:
@@ -30,6 +59,7 @@ class ModelConfig:
     head_dim: int | None = None
     tie_word_embeddings: bool = False
     window_size: int = 4096
+    lofar_config: LoFARConfig = field(default_factory=LoFARConfig)
 
     def __post_init__(self):
         if self.d_ff is None:
@@ -44,7 +74,10 @@ class ModelConfig:
     @classmethod
     def from_dict(cls, data: dict):
         """Deserialize from a plain dict."""
-        return cls(**data)
+        payload = dict(data)
+        if isinstance(payload.get("lofar_config"), dict):
+            payload["lofar_config"] = LoFARConfig(**payload["lofar_config"])
+        return cls(**payload)
 
 
 # ANCHOR: KVCacheConfig
