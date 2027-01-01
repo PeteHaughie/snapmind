@@ -41,3 +41,6 @@ historical records. Every experiment README should state what the result does **
 | [Checkpointable KV Cache](checkpointable-kv-cache/README.md) | experimental | Tentative advances, snapshots, and forks for naive + paged caches |
 | [Speculative Decoding](speculative-decoding/README.md) | experimental | Greedy speculative seam with drafter plugin, acceptance rule, and tentative verification |
 | [Grammar-Constrained Decoding](grammar-constrained-decoding/README.md) | experimental | Regex NFA grammar masking, prepared chat requests, chunk-invariant stop streaming |
+| [MoE FFN](moe-ffn/README.md) | experimental | Top-k softmax MoE router + sparse stacked-expert FFN, OLMoE family/loader, QK-norm GQA |
+| [Hybrid Layer State](hybrid-layer-state/README.md) | experimental | Per-layer `layer_types`, fixed-state layer contract, hybrid block/model, planner state bytes |
+| [GDP Mixer](gdp-mixer/README.md) | experimental | Dory2-style Gated DeltaProduct fixed-state mixer, `GDPConfig`, `tiny-hybrid-gdp` |

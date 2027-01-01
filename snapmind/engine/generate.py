@@ -3,13 +3,13 @@ from typing import Any
 
 import torch
 
-from snapmind.core.config import EngineConfig, IndexerConfig
+from snapmind.core.config import EngineConfig, IndexerConfig, resolved_layer_types
 from snapmind.core.registry import INDEXER
 from snapmind.engine.decode import decode_step
 from snapmind.engine.prefill import prefill
 from snapmind.engine.speculative import SpeculatorABC, accept_prefix
 from snapmind.kv_cache.base import KVCacheABC
-from snapmind.kv_cache.prefix import PrefixCache
+from snapmind.kv_cache.prefix import PrefixCache, PrefixCacheUnsupportedError
 from snapmind.models.base import BaseModelABC
 from snapmind.sampling.base import SamplerABC
 from snapmind.tokenizer.base import TokenizerABC
@@ -34,6 +34,15 @@ class GenerateEngine:
         self.sampler = sampler
         self._prefix_cache = prefix_cache
         self._speculator = speculator
+        model_config = getattr(model, "config", None)
+        self._layer_specs = resolved_layer_types(model_config) if model_config is not None else ()
+        if prefix_cache is not None and any(
+            spec.attention != "full_attention" for spec in self._layer_specs
+        ):
+            raise PrefixCacheUnsupportedError(
+                "PrefixCache requires every layer to be full_attention; "
+                "models with sliding/linear/no-attention layers are not supported yet"
+            )
         self._speculative_tokens = speculative_tokens
         self._eos_token_id = eos_token_id if eos_token_id is not None else getattr(tokenizer, "eos_token_id", 50256)
         self._engine_config = engine_config or EngineConfig()
@@ -43,11 +52,12 @@ class GenerateEngine:
             from snapmind.kv_cache.naive import NaiveKVCache
 
             cfg: Any = self.model.config
+            head_dim = cfg.head_dim if getattr(cfg, "head_dim", None) is not None else cfg.d_model // cfg.n_heads
             self._kvcache = NaiveKVCache(
                 max_seq_len=cfg.max_seq_len,
                 n_layers=cfg.n_layers,
                 n_heads=cfg.n_heads,
-                head_dim=cfg.d_model // cfg.n_heads,
+                head_dim=head_dim,
             )
 
         if speculator is not None:
@@ -104,7 +114,29 @@ class GenerateEngine:
 
     def _make_kv_cache(self) -> dict:
         self._kvcache.reset()
-        return self._kvcache.layer_dicts()
+        kv = self._kvcache.layer_dicts()
+        if not self._layer_specs:
+            return kv
+        if any(spec.attention == "linear_attention" for spec in self._layer_specs) and not getattr(
+            self._kvcache, "supports_layer_state", False
+        ):
+            raise TypeError(
+                f"{type(self._kvcache).__name__} does not support fixed-state layers "
+                "(linear_attention); use a cache with supports_layer_state=True (e.g. NaiveKVCache)"
+            )
+        try:
+            param = next(self.model.parameters())
+            device, dtype = param.device, param.dtype
+        except StopIteration:
+            device, dtype = torch.device("cpu"), torch.float32
+        for i, spec in enumerate(self._layer_specs):
+            if spec.attention == "none":
+                kv[i] = None
+            elif spec.attention == "linear_attention":
+                init_fn = getattr(self.model, "init_layer_state", None)
+                initial = init_fn(i, 1, device, dtype) if callable(init_fn) else None
+                kv[i] = {"state": initial}
+        return kv
 
     def _prefill_suffix(
         self,

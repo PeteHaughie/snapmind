@@ -6,7 +6,7 @@ from snapmind.core.architecture import ARCHITECTURE, SupportedArchitecture
 from snapmind.core.config import ModelConfig
 from snapmind.layers.attention.gqa import GroupedQueryAttention
 from snapmind.layers.attention.sdpa import create_suffix_causal_mask
-from snapmind.layers.gated_feed_forward import GatedFeedForward
+from snapmind.layers.ffn import build_ffn
 from snapmind.layers.normalization.rms_norm import RMSNorm
 from snapmind.layers.positional.lofar import LoFARPositionalEncoding
 from snapmind.layers.positional.rope import RotaryPositionalEncoding
@@ -40,14 +40,12 @@ class MistralTransformerBlock(nn.Module):
             bias=False,
             pe=pe,
             head_dim=config.head_dim,
+            qk_norm=config.qk_norm,
+            norm_eps=config.norm_eps,
         )
         self.input_layernorm = RMSNorm(normalized_shape=config.d_model, eps=config.norm_eps)
         self.post_attention_layernorm = RMSNorm(normalized_shape=config.d_model, eps=config.norm_eps)
-        self.mlp = GatedFeedForward(
-            d_model=config.d_model,
-            d_ff=d_ff,
-            dropout=config.dropout,
-        )
+        self.mlp = build_ffn(config, d_ff=d_ff, default_type="gated")
 
     def forward(
         self, x: torch.Tensor, kv_cache: dict | None = None, position_ids: torch.Tensor | None = None
@@ -139,6 +137,7 @@ ARCHITECTURE.register(
         default_config=dict(
             d_model=4096, n_heads=32, n_kv_heads=8, n_layers=32, vocab_size=32000,
             max_seq_len=8192, d_ff=14336, norm_eps=1e-05, rope_theta=10000.0, window_size=4096,
+            feed_forward_type="gated",
         ),
     ),
 )
@@ -152,7 +151,7 @@ ARCHITECTURE.register(
         default_config=dict(
             d_model=3072, n_heads=32, n_kv_heads=8, n_layers=26, vocab_size=131072,
             max_seq_len=262144, d_ff=9216, norm_eps=1e-05, rope_theta=1000000.0,
-            window_size=0, head_dim=128, tie_word_embeddings=True,
+            window_size=0, head_dim=128, tie_word_embeddings=True, feed_forward_type="gated",
         ),
     ),
 )

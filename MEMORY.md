@@ -21,6 +21,10 @@ Phases 0-3 complete. Phase 4 in progress. 313 tests passing. 4 models: GPT-2, Ll
 - (2026-06-14) MLA (MultiHeadLatentAttention): DeepSeek-style compressed KV cache
 - (2026-06-15) ADR 007: Registry-native OpenAI API server (Proposed)
 - (2026-06-15) Modular platform research: SupportedArchitecture pattern, composite config, weight adapters
+- (2027-01-01) Non-dense plan Phase 0: FFN registry (`FFNBase`, dense/gated), `feed_forward_type`, `MoEConfig` + `LayerSpec`/`layer_types` config, planner counts KV layers via `resolved_layer_types` (ADR 018)
+- (2027-01-01) Non-dense plan Phases 1–2: `ROUTER` registry + `topk_softmax`, `SparseMoE` (`FFN["moe"]`, stacked `(E, out, in)` experts, active-expert dispatch, optional shared experts/route counts), OLMoE family + `tiny-moe`, QK-norm GQA, OLMoE loader remap (ADR 019)
+- (2027-01-01) Non-dense plan Phase 3: per-layer `layer_types` (`LayerSpec`), `StatefulLayerABC` + `LinearAttentionMixer`, hybrid cache entries (`{"state": ...}` / `None`), `NaiveKVCache.supports_layer_state`, engine state init + PrefixCache guard, `HybridModel`/`tiny-hybrid`, planner `state_bytes` (ADR 020)
+- (2027-01-01) Non-dense plan Phase 4: `GatedDeltaProductMixer` (`layers/recurrent/gdp.py`) with stateful causal conv + Householder delta recurrence + gated group RMSNorm, `GDPConfig` / `linear_attention_type="gdp"`, `tiny-hybrid-gdp`, reference-equivalence and chunked-prefill tests
 
 ## Open Questions
 - Benchmark corpus for KV cache performance measurement

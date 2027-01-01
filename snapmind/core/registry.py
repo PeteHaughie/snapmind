@@ -97,6 +97,10 @@ PE: Registry = Registry("pe", expected_type=object)
 """Registry for :class:`~snapmind.layers.positional.base.PositionalEncodingABC` subclasses."""
 ACTIVATION: Registry = Registry("activation", expected_type=object)
 """Registry for :class:`~snapmind.layers.activation.base.ActivationABC` subclasses."""
+FFN: Registry = Registry("ffn", expected_type=object)
+"""Registry for :class:`~snapmind.layers.ffn_base.FFNBase` subclasses."""
+ROUTER: Registry = Registry("router", expected_type=object)
+"""Registry for :class:`~snapmind.layers.moe.base.RouterABC` subclasses."""
 KV_CACHE: Registry = Registry("kv_cache", expected_type=object)
 """Registry for :class:`~snapmind.kv_cache.base.KVCacheABC` subclasses."""
 KV_CODEC: Registry = Registry("kv_codec", expected_type=object)
@@ -130,6 +134,8 @@ __all__ = [
     "NORM",
     "PE",
     "ACTIVATION",
+    "FFN",
+    "ROUTER",
     "KV_CACHE",
     "KV_CODEC",
     "TOKENIZER",

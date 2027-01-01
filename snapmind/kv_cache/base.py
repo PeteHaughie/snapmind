@@ -12,7 +12,13 @@ class KVCacheABC(abc.ABC):
     Subclasses manage per-layer key/value storage and expose standard lifecycle
     operations: :meth:`store`, :meth:`fetch`, :meth:`evict`, :meth:`reset`,
     and :meth:`layer_dicts`.
+
+    ``supports_layer_state`` reports whether opaque fixed-state entries
+    (``{"state": ...}`` and ``None`` for no-state layers) can live in
+    :meth:`layer_dicts` and be preserved by checkpoint snapshots.
     """
+
+    supports_layer_state: bool = False
 
     @abc.abstractmethod
     def store(self, layer_idx: int, key: torch.Tensor, value: torch.Tensor, seq_pos: int) -> None:
@@ -35,7 +41,7 @@ class KVCacheABC(abc.ABC):
         """Return a dict with memory/block statistics (keys vary by strategy)."""
 
     @abc.abstractmethod
-    def layer_dicts(self) -> dict[int, dict[str, Any]]:
+    def layer_dicts(self) -> dict[int, Any]:
         """Return the per-layer ``{layer_idx: {"k": tensor, "v": tensor}}`` dict.
 
         The returned dicts are live references — mutations by attention layers

@@ -7,8 +7,10 @@ import sys
 import torch.nn as nn
 
 import snapmind.models.gpt2  # noqa: F401 — triggers ARCHITECTURE registration
+import snapmind.models.hybrid  # noqa: F401
 import snapmind.models.llama  # noqa: F401
 import snapmind.models.mistral  # noqa: F401
+import snapmind.models.olmoe  # noqa: F401
 from snapmind.core.architecture import ARCHITECTURE
 from snapmind.core.config import ModelConfig
 from snapmind.models.base import BaseModelABC
@@ -117,9 +119,15 @@ def cmd_list(args: argparse.Namespace):
         arch = ARCHITECTURE.get(name)
         cfg = arch.default_config
         kv = cfg.get("n_kv_heads", cfg.get("n_heads", "?"))
+        kind = "dense"
+        moe = cfg.get("moe")
+        n_experts = moe.get("n_experts", 0) if isinstance(moe, dict) else getattr(moe, "n_experts", 0)
+        top_k = moe.get("top_k", 0) if isinstance(moe, dict) else getattr(moe, "top_k", 0)
+        if cfg.get("feed_forward_type") == "moe" or n_experts > 0:
+            kind = f"moe ({n_experts} experts, top-{top_k})"
         print(
             f"  {name}: {cfg.get('n_layers', '?')} layers, {cfg.get('n_heads', '?')} heads,"
-            f" {kv} KV heads, {cfg.get('d_model', '?')} dim, {cfg.get('vocab_size', '?')} vocab"
+            f" {kv} KV heads, {cfg.get('d_model', '?')} dim, {cfg.get('vocab_size', '?')} vocab, {kind}"
         )
 
 
@@ -137,6 +145,8 @@ def cmd_plan(args: argparse.Namespace):
     print(f"Model: {plan.model} (seq_len={plan.seq_len}, dtype={plan.dtype})")
     print(f"  Weights:   {format_bytes(plan.weights_bytes)} ({plan.weights_bytes:,} bytes)")
     print(f"  KV cache:  {format_bytes(plan.kv_cache_bytes)} ({plan.kv_cache_bytes:,} bytes)")
+    if plan.state_bytes:
+        print(f"  State:     {format_bytes(plan.state_bytes)} ({plan.state_bytes:,} bytes)")
     print(f"  Total:     {format_bytes(plan.total_bytes)} ({plan.total_bytes:,} bytes)")
     if plan.budget_bytes is None:
         print("  Budget:    not specified (fit: unknown)")

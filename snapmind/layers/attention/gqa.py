@@ -20,6 +20,8 @@ class GroupedQueryAttention(AttentionABC):
         bias: bool = False,
         pe: PositionalEncodingABC | None = None,
         head_dim: int | None = None,
+        qk_norm: bool = False,
+        norm_eps: float = 1e-5,
     ):
         super().__init__()
         if head_dim is None:
@@ -31,11 +33,17 @@ class GroupedQueryAttention(AttentionABC):
         self.head_dim = head_dim if head_dim is not None else d_model // n_heads
         self.dropout = dropout
         self.pe = pe
+        self.qk_norm = qk_norm
 
         self.q_proj = nn.Linear(d_model, n_heads * self.head_dim, bias=bias)
         self.k_proj = nn.Linear(d_model, self.n_kv_heads * self.head_dim, bias=bias)
         self.v_proj = nn.Linear(d_model, self.n_kv_heads * self.head_dim, bias=bias)
         self.out_proj = nn.Linear(n_heads * self.head_dim, d_model, bias=bias)
+        if qk_norm:
+            from snapmind.layers.normalization.rms_norm import RMSNorm
+
+            self.q_norm = RMSNorm(normalized_shape=self.head_dim, eps=norm_eps)
+            self.k_norm = RMSNorm(normalized_shape=self.head_dim, eps=norm_eps)
 
     def _split_heads(self, x: torch.Tensor, n_heads: int) -> torch.Tensor:
         batch, seq_len, _ = x.shape
@@ -55,6 +63,9 @@ class GroupedQueryAttention(AttentionABC):
         q = self._split_heads(self.q_proj(x), self.n_heads)
         k = self._split_heads(self.k_proj(x), self.n_kv_heads)
         v = self._split_heads(self.v_proj(x), self.n_kv_heads)
+        if self.qk_norm:
+            q = self.q_norm(q)
+            k = self.k_norm(k)
 
         custom_pe = self.pe is not None and getattr(self.pe, "uses_custom_attention_scores", False)
         cached_len = 0

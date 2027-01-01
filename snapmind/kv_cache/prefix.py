@@ -20,6 +20,10 @@ from typing import Any
 import torch
 
 
+class PrefixCacheUnsupportedError(ValueError):
+    """Raised when PrefixCache is used with layers it cannot cache (non-full attention)."""
+
+
 def _chain_hash(parent_key: str, block: tuple[int, ...]) -> str:
     h = hashlib.blake2b(digest_size=16)
     h.update(parent_key.encode("ascii"))

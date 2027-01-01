@@ -1,0 +1,5 @@
+experiment	metric_before	metric_after	conditions	status
+gdp_vs_reference_max_abs_diff_fp32	n/a	0.0	tiny random GDP d_model=32 hv=4 vd=8 hk=2 kd=8 width=4 m=3 float32 2x5x32 vs explicit per-token/per-head reference	experimental
+gdp_vs_reference_max_abs_diff_fp64	n/a	0.0	same dims float64 1x6x32	experimental
+gdp_chunked_vs_oneshot_max_abs_diff	n/a	1.19e-07	same dims float32 1x7x32; chunks 3+2+1+1 and token-by-token vs one-shot	experimental
+gdp_state_elements_per_layer_batch1	n/a	736	hv=4 kd=8 vd=8 width=4 m=3 -> recurrent 4*8*8=256 + conv 3*(3*32+4*16)=480; meta-device estimate	experimental

@@ -1,0 +1,4 @@
+experiment	metric_before	metric_after	conditions	status
+hybrid_incremental_vs_full_max_abs_diff	n/a	3.58e-07	tiny-hybrid random weights seed=1 d_model=32 n_layers=4 d_ff=64 window=2 float32, 7 tokens; prefill 4 + decode 3 vs one-shot full forward	experimental
+hybrid_chunked_suffix_vs_full_max_abs_diff	n/a	4.17e-07	same setup; prefill 3 + suffix chunk 3 + decode vs one-shot full forward	experimental
+hybrid_linear_state_bytes_batch1_fp32	n/a	1024	tiny-hybrid linear_attention layer, state (1,4,8,8) float32, meta-device estimate	experimental

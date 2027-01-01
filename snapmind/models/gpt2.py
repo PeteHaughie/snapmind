@@ -45,7 +45,10 @@ ARCHITECTURE.register(
         name="gpt2",
         model_cls=GPT2Model,
         hf_repo="openai-community/gpt2",
-        default_config=dict(d_model=768, n_heads=12, n_layers=12, vocab_size=50257, max_seq_len=1024, model_type="gpt2"),
+        default_config=dict(
+            d_model=768, n_heads=12, n_layers=12, vocab_size=50257, max_seq_len=1024,
+            model_type="gpt2", feed_forward_type="dense",
+        ),
     ),
 )
 # ─── ENDSECTION: GPT-2 Model ────────────────────────────

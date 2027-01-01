@@ -23,6 +23,9 @@ This directory documents every significant architectural decision for snapmind.
 | 015 | [Documentation Ownership and Module Contracts](015-documentation-ownership-and-contracts.md) | Accepted |
 | 016 | [Greedy Speculative Decoding Seam](016-greedy-speculative-decoding.md) | Accepted |
 | 017 | [Grammar-Constrained Sampling and Chunk-Invariant Chat Streaming](017-grammar-and-chunk-invariant-chat.md) | Accepted |
+| 018 | [FFN Registry and Component Dispatch for Model Internals](018-ffn-registry-and-model-dispatch.md) | Accepted |
+| 019 | [MoE Layer Contract (Router, Stacked Experts, Sparse Dispatch)](019-moe-layer-contract.md) | Accepted |
+| 020 | [Per-Layer Layer Types and Layer-State Contract](020-layer-state-contract.md) | Accepted |
 
 ## Template
 

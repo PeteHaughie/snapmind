@@ -43,4 +43,76 @@ class TestSafetensorsLoaderContract:
         assert issubclass(SafetensorsLoader, WeightLoaderABC)
 
 
+class TestOlmoeRemap:
+    def _tiny_model_and_hf_state(self):
+
+        from snapmind.core.config import MoEConfig
+        from snapmind.models.olmoe import OlmoeModel
+
+        cfg = ModelConfig(
+            model_type="olmoe",
+            d_model=64,
+            n_heads=4,
+            n_kv_heads=2,
+            n_layers=2,
+            d_ff=64,
+            vocab_size=256,
+            max_seq_len=128,
+            feed_forward_type="moe",
+            qk_norm=True,
+            moe=MoEConfig(n_experts=4, top_k=2, d_expert=32, norm_topk_prob=True),
+        )
+        model = OlmoeModel(cfg)
+        local = model.state_dict()
+        hf: dict = {
+            "model.embed_tokens.weight": local["embed.weight"],
+            "model.norm.weight": local["norm.weight"],
+            "lm_head.weight": local["lm_head.weight"],
+        }
+        layer_map = {
+            "self_attn.q_proj": "self_attn.q_proj",
+            "self_attn.k_proj": "self_attn.k_proj",
+            "self_attn.v_proj": "self_attn.v_proj",
+            "self_attn.o_proj": "self_attn.out_proj",
+            "self_attn.q_norm": "self_attn.q_norm",
+            "self_attn.k_norm": "self_attn.k_norm",
+            "input_layernorm": "input_layernorm",
+            "post_attention_layernorm": "post_attention_layernorm",
+        }
+        for i in range(cfg.n_layers):
+            for hf_name, local_name in layer_map.items():
+                hf[f"model.layers.{i}.{hf_name}.weight"] = local[f"layers.{i}.{local_name}.weight"]
+            hf[f"model.layers.{i}.mlp.gate.weight"] = local[f"layers.{i}.mlp.router.gate.weight"]
+            for proj in ("gate_proj", "up_proj", "down_proj"):
+                stacked = local[f"layers.{i}.mlp.experts.{proj}"]
+                for j in range(cfg.moe.n_experts):
+                    hf[f"model.layers.{i}.mlp.experts.{j}.{proj}.weight"] = stacked[j].clone()
+        return cfg, model, hf, local
+
+    def test_loads_stacked_experts_and_router(self):
+        import tempfile
+
+        import torch
+        from safetensors.torch import save_file
+
+        cfg, model, hf, local = self._tiny_model_and_hf_state()
+        with tempfile.NamedTemporaryFile(suffix=".safetensors") as f:
+            save_file(hf, f.name)
+            result = SafetensorsLoader().load(f.name, model, cfg)
+        # RoPE cos/sin buffers are non-checkpoint state; everything else must map.
+        assert all(key.endswith(("cos_cached", "sin_cached")) for key in result["missing"])
+        assert result["unexpected"] == []
+        for name, tensor in model.state_dict().items():
+            assert torch.equal(tensor, local[name]), name
+
+    def test_partial_expert_set_raises(self):
+        cfg, model, hf, _ = self._tiny_model_and_hf_state()
+        # Drop one expert of layer 0 gate_proj.
+        del hf["model.layers.0.mlp.experts.0.gate_proj.weight"]
+        from snapmind.loaders.safetensors import _remap_olmoe
+
+        with pytest.raises(ValueError, match="3/4 experts"):
+            _remap_olmoe(hf, model, cfg)
+
+
 # ─── ENDSECTION: SafetensorsLoader Tests ──────────────────

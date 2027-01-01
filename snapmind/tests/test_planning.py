@@ -98,3 +98,35 @@ class TestMemoryPlanning:
         assert format_bytes(0) == "0 B"
         assert format_bytes(2048) == "2.00 KiB"
         assert format_bytes(1024 * 1024) == "1.00 MiB"
+
+    def test_kv_bytes_counts_only_kv_layers(self):
+        from snapmind.core.config import ModelConfig
+
+        dense = ModelConfig(d_model=32, n_heads=4, n_kv_heads=4, n_layers=4, head_dim=8, pe_type="learned")
+        mixed = ModelConfig(
+            d_model=32,
+            n_heads=4,
+            n_kv_heads=4,
+            n_layers=4,
+            head_dim=8,
+            pe_type="learned",
+            layer_types=("full_attention", "mlp", "linear_attention", "sliding_attention"),
+        )
+        assert kv_cache_bytes(dense, 10, dtype="float32") == 2 * 4 * 4 * 8 * 10 * 4
+        assert kv_cache_bytes(mixed, 10, dtype="float32") == 2 * 2 * 4 * 8 * 10 * 4
+
+    def test_plan_notes_unmodeled_layer_states(self):
+        arch = ARCHITECTURE.get("gpt2")
+        overrides = dict(
+            d_model=32,
+            n_heads=4,
+            n_kv_heads=4,
+            n_layers=2,
+            vocab_size=256,
+            pe_type="learned",
+            layer_types=("linear_attention", "mlp"),
+        )
+        plan = plan_memory(arch, seq_len=8, config_overrides=overrides)
+        assert plan.kv_cache_bytes == 0
+        assert any("fixed-state layer memory" in note for note in plan.notes)
+        assert any("attention='none'" in note for note in plan.notes)

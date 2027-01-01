@@ -19,6 +19,10 @@ class BaseModelABC(nn.Module, abc.ABC):
         super().__init__()
         self.config = config
 
+    def init_layer_state(self, layer_idx: int, batch_size: int, device, dtype):
+        """Initial fixed-state payload for *layer_idx*, or ``None`` if the layer has no state."""
+        return None
+
     @abc.abstractmethod
     def forward(
         self, tokens: torch.Tensor, kv_cache: dict | None = None, position_ids: torch.Tensor | None = None

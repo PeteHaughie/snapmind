@@ -5,7 +5,7 @@ import torch.nn as nn
 from snapmind.core.architecture import ARCHITECTURE, SupportedArchitecture
 from snapmind.core.config import ModelConfig
 from snapmind.layers.attention.gqa import GroupedQueryAttention
-from snapmind.layers.gated_feed_forward import GatedFeedForward
+from snapmind.layers.ffn import build_ffn
 from snapmind.layers.normalization.rms_norm import RMSNorm
 from snapmind.layers.positional.lofar import LoFARPositionalEncoding
 from snapmind.layers.positional.rope import RotaryPositionalEncoding
@@ -25,14 +25,13 @@ class LlamaTransformerBlock(nn.Module):
             dropout=config.dropout,
             bias=False,
             pe=pe,
+            head_dim=config.head_dim,
+            qk_norm=config.qk_norm,
+            norm_eps=config.norm_eps,
         )
         self.input_layernorm = RMSNorm(normalized_shape=config.d_model, eps=config.norm_eps)
         self.post_attention_layernorm = RMSNorm(normalized_shape=config.d_model, eps=config.norm_eps)
-        self.mlp = GatedFeedForward(
-            d_model=config.d_model,
-            d_ff=d_ff,
-            dropout=config.dropout,
-        )
+        self.mlp = build_ffn(config, d_ff=d_ff, default_type="gated")
 
     def forward(
         self, x: torch.Tensor, kv_cache: dict | None = None, position_ids: torch.Tensor | None = None
@@ -64,7 +63,7 @@ class LlamaModel(BaseModelABC):
         super().__init__(config)
         self.config = config
         self.embed = nn.Embedding(config.vocab_size, config.d_model)
-        head_dim = config.d_model // config.n_heads
+        head_dim = config.head_dim if config.head_dim is not None else config.d_model // config.n_heads
         self.pe: RotaryPositionalEncoding | LoFARPositionalEncoding
         if config.pe_type == "lofar":
             self.pe = LoFARPositionalEncoding(
@@ -106,6 +105,7 @@ ARCHITECTURE.register(
         default_config=dict(
             d_model=2048, n_heads=32, n_kv_heads=4, n_layers=22, vocab_size=32000,
             max_seq_len=2048, d_ff=5632, norm_eps=1e-05, rope_theta=10000.0,
+            feed_forward_type="gated",
         ),
     ),
 )
@@ -117,6 +117,7 @@ ARCHITECTURE.register(
         hf_repo=None,
         default_config=dict(
             d_model=4096, n_heads=32, n_kv_heads=8, n_layers=32, vocab_size=32000, max_seq_len=8192,
+            feed_forward_type="gated",
         ),
     ),
 )
