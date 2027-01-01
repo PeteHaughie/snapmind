@@ -56,7 +56,13 @@ class GroupedQueryAttention(AttentionABC):
         k = self._split_heads(self.k_proj(x), self.n_kv_heads)
         v = self._split_heads(self.v_proj(x), self.n_kv_heads)
 
-        if self.pe is not None:
+        custom_pe = self.pe is not None and getattr(self.pe, "uses_custom_attention_scores", False)
+        cached_len = 0
+        if kv_cache is not None:
+            cached_k = kv_cache["k"]
+            cached_len = 0 if cached_k is None else int(cached_k.shape[-2])
+
+        if self.pe is not None and not custom_pe:
             q, k = self.pe.apply_to_qk(q, k, position_ids)
 
         if kv_cache is not None:
@@ -71,7 +77,29 @@ class GroupedQueryAttention(AttentionABC):
             v = v.repeat_interleave(self.n_rep, dim=1)
 
         scale = self.head_dim**-0.5
-        attn = torch.matmul(q, k.transpose(-2, -1)) * scale
+        if custom_pe:
+            assert self.pe is not None
+            compute_scores = getattr(self.pe, "compute_attention_scores", None)
+            if compute_scores is None:
+                raise TypeError("custom PE must implement compute_attention_scores")
+            q_len = int(q.shape[-2])
+            device = q.device
+            if position_ids is not None:
+                q_positions = position_ids.reshape(-1).to(device=device, dtype=torch.long)
+                if q_positions.numel() != q_len:
+                    raise ValueError("position_ids length must match query length")
+            else:
+                q_positions = torch.arange(cached_len, cached_len + q_len, device=device)
+            if cached_len == 0:
+                key_positions = q_positions
+            else:
+                key_positions = torch.cat(
+                    [torch.arange(cached_len, device=device), q_positions], dim=0
+                )
+            logits = compute_scores(q, k, q_positions, key_positions)
+            attn = logits * scale
+        else:
+            attn = torch.matmul(q, k.transpose(-2, -1)) * scale
 
         if mask is not None:
             attn = attn + mask.to(attn.dtype)

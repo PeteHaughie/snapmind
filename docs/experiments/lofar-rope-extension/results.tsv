@@ -1,0 +1,4 @@
+experiment	metric_before	metric_after	status
+synthetic_cpu_Q128_K128_d32_H2_lofar_logits_ms	—	3.67	experimental
+synthetic_cpu_Q64_K64_d32_H2_near_max_abs_diff_vs_rope	—	1.58e-05	experimental
+synthetic_mps_Q64_K64_d32_H2_lofar_logits_ms	—	7.597	experimental

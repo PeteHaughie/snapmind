@@ -7,13 +7,14 @@ from snapmind.core.config import ModelConfig
 from snapmind.layers.attention.gqa import GroupedQueryAttention
 from snapmind.layers.gated_feed_forward import GatedFeedForward
 from snapmind.layers.normalization.rms_norm import RMSNorm
+from snapmind.layers.positional.lofar import LoFARPositionalEncoding
 from snapmind.layers.positional.rope import RotaryPositionalEncoding
 from snapmind.models.base import BaseModelABC
 
 
 # ANCHOR: LlamaTransformerBlock
 class LlamaTransformerBlock(nn.Module):
-    def __init__(self, config: ModelConfig, layer_idx: int, pe: RotaryPositionalEncoding):
+    def __init__(self, config: ModelConfig, layer_idx: int, pe: RotaryPositionalEncoding | LoFARPositionalEncoding):
         super().__init__()
         self.layer_idx = layer_idx
         d_ff: int = config.d_ff if config.d_ff is not None else config.d_model * 4
@@ -64,11 +65,20 @@ class LlamaModel(BaseModelABC):
         self.config = config
         self.embed = nn.Embedding(config.vocab_size, config.d_model)
         head_dim = config.d_model // config.n_heads
-        self.pe = RotaryPositionalEncoding(
-            dim=head_dim,
-            max_seq_len=config.max_seq_len,
-            theta=config.rope_theta,
-        )
+        self.pe: RotaryPositionalEncoding | LoFARPositionalEncoding
+        if config.pe_type == "lofar":
+            self.pe = LoFARPositionalEncoding(
+                dim=head_dim,
+                max_seq_len=config.max_seq_len,
+                theta=config.rope_theta,
+                config=config.lofar_config,
+            )
+        else:
+            self.pe = RotaryPositionalEncoding(
+                dim=head_dim,
+                max_seq_len=config.max_seq_len,
+                theta=config.rope_theta,
+            )
         self.layers = nn.ModuleList([LlamaTransformerBlock(config, i, self.pe) for i in range(config.n_layers)])
         self.norm = RMSNorm(normalized_shape=config.d_model, eps=config.norm_eps)
         self.lm_head = nn.Linear(config.d_model, config.vocab_size, bias=False)

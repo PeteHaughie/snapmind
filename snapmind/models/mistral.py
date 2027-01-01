@@ -8,6 +8,7 @@ from snapmind.layers.attention.gqa import GroupedQueryAttention
 from snapmind.layers.attention.sdpa import create_suffix_causal_mask
 from snapmind.layers.gated_feed_forward import GatedFeedForward
 from snapmind.layers.normalization.rms_norm import RMSNorm
+from snapmind.layers.positional.lofar import LoFARPositionalEncoding
 from snapmind.layers.positional.rope import RotaryPositionalEncoding
 from snapmind.models.base import BaseModelABC
 
@@ -24,7 +25,9 @@ def create_sliding_window_mask(seq_len: int, device: torch.device, window_size: 
 
 # ANCHOR: MistralTransformerBlock
 class MistralTransformerBlock(nn.Module):
-    def __init__(self, config: ModelConfig, layer_idx: int, pe: RotaryPositionalEncoding, window_size: int):
+    def __init__(
+        self, config: ModelConfig, layer_idx: int, pe: RotaryPositionalEncoding | LoFARPositionalEncoding, window_size: int
+    ):
         super().__init__()
         self.layer_idx = layer_idx
         self.window_size = window_size
@@ -87,11 +90,20 @@ class MistralModel(BaseModelABC):
         self.window_size = getattr(config, "window_size", 0)
         self.embed = nn.Embedding(config.vocab_size, config.d_model)
         head_dim = config.head_dim if config.head_dim is not None else config.d_model // config.n_heads
-        self.pe = RotaryPositionalEncoding(
-            dim=head_dim,
-            max_seq_len=config.max_seq_len,
-            theta=config.rope_theta,
-        )
+        self.pe: RotaryPositionalEncoding | LoFARPositionalEncoding
+        if config.pe_type == "lofar":
+            self.pe = LoFARPositionalEncoding(
+                dim=head_dim,
+                max_seq_len=config.max_seq_len,
+                theta=config.rope_theta,
+                config=config.lofar_config,
+            )
+        else:
+            self.pe = RotaryPositionalEncoding(
+                dim=head_dim,
+                max_seq_len=config.max_seq_len,
+                theta=config.rope_theta,
+            )
         self.layers = nn.ModuleList(
             [MistralTransformerBlock(config, i, self.pe, self.window_size) for i in range(config.n_layers)]
         )
