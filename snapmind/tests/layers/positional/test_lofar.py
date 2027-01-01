@@ -295,6 +295,31 @@ class TestLoFARMath:
         unmasked_perturbed = lofar_attention_logits(q, perturbed_k, positions, positions, cfg)
         assert not torch.allclose(unmasked[:, :, 4, 2], unmasked_perturbed[:, :, 4, 2])
 
+    def test_three_dimensional_head_mask_preserves_batch_dimension(self):
+        q, k = make_qk(seed=9, B=1, H=2, Q=5, K=5, d=8)
+        positions = torch.arange(5)
+        cfg = LoFARConfig(
+            window_near=1,
+            first_low_band=0,
+            strength_c=2.0,
+            offset_delta=0.0,
+            num_sinks=2,
+            training_length=2,
+        )
+        mask = torch.zeros(2, 5, 5, dtype=torch.float64)
+        mask[0, :, 1] = float("-inf")
+        logits = lofar_attention_logits(q, k, positions, positions, cfg, mask=mask)
+        assert logits.shape == (1, 2, 5, 5)
+        for h in range(2):
+            single = lofar_attention_logits(
+                q[:, h : h + 1], k[:, h : h + 1], positions, positions, cfg, mask=mask[h]
+            )
+            assert torch.allclose(logits[:, h : h + 1], single, atol=1e-12)
+
+        q2, k2 = make_qk(seed=10, B=2, H=2, Q=5, K=5, d=8)
+        logits2 = lofar_attention_logits(q2, k2, positions, positions, cfg, mask=mask)
+        assert logits2.shape == (2, 2, 5, 5)
+
     def test_logits_avoid_host_item_sync(self, monkeypatch):
         q, k = make_qk(seed=8, B=1, H=2, Q=6, K=6, d=8)
         pos = torch.arange(6)

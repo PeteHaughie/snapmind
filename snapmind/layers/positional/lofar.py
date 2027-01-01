@@ -154,9 +154,11 @@ def lofar_attention_logits(
     if mask is not None:
         mask_b = mask.to(device=device)
         if mask_b.ndim == 2:
-            mask_b = mask_b.unsqueeze(0).unsqueeze(0)
+            mask_b = mask_b.unsqueeze(0).unsqueeze(0)  # (1, 1, Q, K)
         elif mask_b.ndim == 3:
-            mask_b = mask_b.unsqueeze(1)
+            # PyTorch adds a 3-D (H, Q, K) mask to (B, H, Q, K) logits by
+            # broadcasting it across the batch dimension.
+            mask_b = mask_b.unsqueeze(0)  # (1, H, Q, K)
         elif mask_b.ndim != 4:
             raise ValueError("mask must be 2-D, 3-D, or 4-D")
         sink_visible = sink_visible & torch.isfinite(mask_b)
