@@ -52,6 +52,7 @@ class SparseMoE(FFNBase):
         self.shared_experts = shared_experts
         self.record_routing = record_routing
         self.last_routing: dict[str, Any] | None = None
+        self.forced_routing: tuple[torch.Tensor, torch.Tensor] | None = None
 
         self.router = ROUTER.create(
             router_type,
@@ -71,19 +72,40 @@ class SparseMoE(FFNBase):
         n_tokens = flat.shape[0]
         if n_tokens == 0:
             self.last_routing = (
-                {"expert_counts": torch.zeros(self.n_experts, dtype=torch.long, device=flat.device), "tokens": 0}
+                {
+                    "expert_counts": torch.zeros(self.n_experts, dtype=torch.long, device=flat.device),
+                    "tokens": 0,
+                    "indices": torch.zeros(0, self.top_k, dtype=torch.long, device=flat.device),
+                    "weights": torch.zeros(0, self.top_k, dtype=flat.dtype, device=flat.device),
+                }
                 if self.record_routing
                 else None
             )
             return torch.zeros_like(x)
 
-        indices, weights = self.router(flat)  # (N, top_k)
+        if self.forced_routing is not None:
+            indices, weights = self.forced_routing
+            self.forced_routing = None
+            if indices.shape != weights.shape or indices.ndim != 2 or indices.shape[1] != self.top_k:
+                raise ValueError(
+                    f"forced routing must have shape (tokens, {self.top_k}); got {tuple(indices.shape)}"
+                )
+            if indices.shape[0] != n_tokens:
+                raise ValueError(
+                    f"forced routing has {indices.shape[0]} tokens but input has {n_tokens}"
+                )
+            indices = indices.to(device=flat.device, dtype=torch.long)
+            weights = weights.to(device=flat.device, dtype=flat.dtype)
+        else:
+            indices, weights = self.router(flat)  # (N, top_k)
         output = torch.zeros_like(flat)
 
         if self.record_routing:
             self.last_routing = {
                 "expert_counts": torch.bincount(indices.reshape(-1), minlength=self.n_experts).detach(),
                 "tokens": n_tokens,
+                "indices": indices.detach(),
+                "weights": weights.detach(),
             }
 
         if self.shared is not None:
@@ -111,6 +133,18 @@ class SparseMoE(FFNBase):
 
         output = self.dropout(output)
         return output.reshape(orig_shape)
+
+    def set_forced_routing(self, indices: torch.Tensor, weights: torch.Tensor) -> None:
+        """Force the next forward call to use recorded expert routes (one-shot)."""
+        if indices.ndim != 2 or weights.ndim != 2 or indices.shape != weights.shape:
+            raise ValueError("forced routing indices and weights must have the same 2-D shape")
+        if indices.shape[1] != self.top_k:
+            raise ValueError(f"forced routing must select {self.top_k} experts per token")
+        self.forced_routing = (indices.detach().clone(), weights.detach().clone())
+
+    def clear_forced_routing(self) -> None:
+        """Drop any pending forced routing without consuming it."""
+        self.forced_routing = None
 
 
 # ENDANCHOR: SparseMoE

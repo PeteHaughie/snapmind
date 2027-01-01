@@ -45,3 +45,5 @@ historical records. Every experiment README should state what the result does **
 | [Hybrid Layer State](hybrid-layer-state/README.md) | experimental | Per-layer `layer_types`, fixed-state layer contract, hybrid block/model, planner state bytes |
 | [GDP Mixer](gdp-mixer/README.md) | experimental | Dory2-style Gated DeltaProduct fixed-state mixer, `GDPConfig`, `tiny-hybrid-gdp` |
 | [Looped Inference](looped-inference/README.md) | experimental | Dory2-style looped model, per-request `loop_count`, last-loop KV caching, per-loop GDP state, `LoopSpeculator` |
+| [MoE Routing Trace](moe-routing-trace/README.md) | experimental | Record per-layer expert routes and replay them as forced one-shot routing |
+| [Expert Cache Policy](expert-cache-policy/README.md) | experimental | Pure-Python demand-frequency admission with epoch aging, leases, prefetch-only-free admission (in-memory tier) |
