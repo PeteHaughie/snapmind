@@ -186,6 +186,16 @@ class ModelConfig:
     """MoE settings; used when a layer's FFN kind is ``"moe"``."""
     layer_types: tuple[LayerSpec | str | dict, ...] = ()
     """Optional per-layer descriptors; empty means every layer is the family default."""
+    n_input_layers: int = 0
+    n_recurrent_layers: int = 0
+    n_output_layers: int = 0
+    n_recurrent_loops: int = 1
+    loop_conditioning_hidden_size: int = 0
+    loop_conditioning_max_loops: int = 4
+    loop_adapter_rank: int = 0
+    loop_input_mixing: bool = True
+    recurrent_kv_cache_mode: str = "last_loop"
+    """Looped models: KV cache mode for recurrent attention (``"last_loop"``)."""
 
     def __post_init__(self):
         if self.d_ff is None:
@@ -335,6 +345,8 @@ class EngineConfig:
     device: str = "auto"
     dtype: str = "bfloat16"
     max_tokens: int = 100
+    loop_count: int | None = None
+    """Default per-request loop count for looped models; ``None`` leaves it to the model."""
 
 
 # ENDANCHOR: EngineConfig

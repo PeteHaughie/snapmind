@@ -6,6 +6,7 @@ import sys
 
 import torch.nn as nn
 
+import snapmind.models.dory2  # noqa: F401
 import snapmind.models.gpt2  # noqa: F401 — triggers ARCHITECTURE registration
 import snapmind.models.hybrid  # noqa: F401
 import snapmind.models.llama  # noqa: F401
@@ -85,6 +86,7 @@ def cmd_generate(args: argparse.Namespace):
             args.prompt,
             max_tokens=samp_cfg.max_tokens,
             temperature=samp_cfg.temperature,
+            loop_count=getattr(args, "loop_count", None),
             top_k=samp_cfg.top_k,
             top_p=samp_cfg.top_p,
         ):
@@ -182,6 +184,7 @@ def main() -> None:
     p_gen.add_argument("--temperature", type=float, default=1.0, help="Sampling temperature")
     p_gen.add_argument("--top-k", type=int, default=None, help="Top-k sampling")
     p_gen.add_argument("--top-p", type=float, default=None, help="Top-p (nucleus) sampling")
+    p_gen.add_argument("--loop-count", type=int, default=None, help="Loop count for looped models (e.g. dory2)")
     p_gen.set_defaults(func=cmd_generate)
 
     p_list = sub.add_parser("list", help="List known model architectures")

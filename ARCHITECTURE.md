@@ -61,7 +61,8 @@ Every swappable component type has an ABC, a Registry singleton, and a default i
 | Activation | `ActivationABC` | `ACTIVATION` | `"swiglu"` | Inside `FeedForward` / `GatedFFN` |
 | Feed-forward block | `FFNBase` | `FFN` | `"gated"` (Llama/Mistral), `"dense"` (GPT-2), `"moe"` | Inside `TransformerBlock` / `LlamaTransformerBlock` / `MistralTransformerBlock` |
 | MoE router | `RouterABC` | `ROUTER` | `"topk_softmax"` | Inside `SparseMoE` |
-| Fixed-state mixer | `StatefulLayerABC` | (model-internal) | `LinearAttentionMixer` / `GatedDeltaProductMixer` | Inside `HybridBlock` (`layer_types="linear_attention"`) |
+| Fixed-state mixer | `StatefulLayerABC` | (model-internal) | `LinearAttentionMixer` / `GatedDeltaProductMixer` | Inside `HybridBlock` / `Dory2Layer` (`layer_types="linear_attention"`) |
+| Looped execution | `BaseModelABC.forward(loop_count=...)` | (none) | `Dory2Model` | `GenerateEngine.generate(loop_count=...)`, serving requests |
 | KV cache | `KVCacheABC` | `KV_CACHE` | `"naive"` | Inside attention, per-layer |
 | Sampler | `SamplerABC` | `SAMPLER` | `"greedy"` | After `model.forward()` returns logits |
 | Tokenizer | `TokenizerABC` | `TOKENIZER` | `"hf"` | At pipeline boundaries (encode/decode) |

@@ -170,7 +170,11 @@ class HybridModel(BaseModelABC):
         return None
 
     def forward(
-        self, tokens: torch.Tensor, kv_cache: dict | None = None, position_ids: torch.Tensor | None = None
+        self,
+        tokens: torch.Tensor,
+        kv_cache: dict | None = None,
+        position_ids: torch.Tensor | None = None,
+        loop_count: int | None = None,
     ) -> torch.Tensor:
         x = self.embed(tokens)
         for i, layer in enumerate(self.layers):

@@ -25,6 +25,7 @@ Phases 0-3 complete. Phase 4 in progress. 313 tests passing. 4 models: GPT-2, Ll
 - (2027-01-01) Non-dense plan Phases 1–2: `ROUTER` registry + `topk_softmax`, `SparseMoE` (`FFN["moe"]`, stacked `(E, out, in)` experts, active-expert dispatch, optional shared experts/route counts), OLMoE family + `tiny-moe`, QK-norm GQA, OLMoE loader remap (ADR 019)
 - (2027-01-01) Non-dense plan Phase 3: per-layer `layer_types` (`LayerSpec`), `StatefulLayerABC` + `LinearAttentionMixer`, hybrid cache entries (`{"state": ...}` / `None`), `NaiveKVCache.supports_layer_state`, engine state init + PrefixCache guard, `HybridModel`/`tiny-hybrid`, planner `state_bytes` (ADR 020)
 - (2027-01-01) Non-dense plan Phase 4: `GatedDeltaProductMixer` (`layers/recurrent/gdp.py`) with stateful causal conv + Householder delta recurrence + gated group RMSNorm, `GDPConfig` / `linear_attention_type="gdp"`, `tiny-hybrid-gdp`, reference-equivalence and chunked-prefill tests
+- (2027-01-02) Non-dense plan Phase 5: per-request `loop_count` seam (forward/engine/prefill/decode/CLI/OpenAI), `Dory2Model` (`dory2` 52-layer real config + `tiny-dory2`) with loop seam/conditioning/state update, NoPE attention with last-loop KV overwrite, per-loop GDP state, `LoopSpeculator` (`SPECULATOR["loop"]`), `_remap_dory2`, planner per-loop state bytes (ADR 021)
 
 ## Open Questions
 - Benchmark corpus for KV cache performance measurement

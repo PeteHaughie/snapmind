@@ -136,6 +136,29 @@ def _remap_mistral(state_dict: dict, model: nn.Module, config: ModelConfig) -> d
     return _remap_llama(state_dict, model, config)
 
 
+@_register_remap("dory2")
+def _remap_dory2(state_dict: dict, model: nn.Module, config: ModelConfig) -> dict:
+    new_state: dict = {}
+    for key, tensor in state_dict.items():
+        if key == "model.embed_tokens.weight":
+            new_state["embed.weight"] = tensor
+        elif key.startswith("model.layers."):
+            new_state[key[len("model.") :]] = tensor
+        elif key.startswith("model.loop_conditioner."):
+            new_state[key[len("model.") :]] = tensor
+        elif key.startswith("model.loop_seam."):
+            new_state[key[len("model.") :]] = tensor
+        elif key.startswith("model.state_update."):
+            new_state[key[len("model.") :]] = tensor
+        elif key == "model.norm_f.weight":
+            new_state["norm_f.weight"] = tensor
+        elif key.startswith("lm_head."):
+            new_state[key] = tensor
+        else:
+            new_state[key] = tensor
+    return new_state
+
+
 @_register_remap("olmoe")
 def _remap_olmoe(state_dict: dict, model: nn.Module, config: ModelConfig) -> dict:
     new_state: dict = {}

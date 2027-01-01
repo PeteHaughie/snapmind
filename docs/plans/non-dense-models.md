@@ -1,6 +1,6 @@
 # Plan: non-dense model support (MoE, hybrid, fixed-state, looped)
 
-Status: Phases 0–4 implemented (2027-01-01, ADR 018/019/020); Phases 5–6 proposed. Covers what must change in SnapMind to run model
+Status: Phases 0–5 implemented (ADR 018–021); Phase 6 proposed. Covers what must change in SnapMind to run model
 families other than dense GPT-2 / Llama / Mistral stacks. Grounded in the current
 working tree (`0dd7c88`) and the existing research notes:
 [`docs/research/dory2.md`](../research/dory2.md),

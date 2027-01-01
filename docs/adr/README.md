@@ -26,6 +26,7 @@ This directory documents every significant architectural decision for snapmind.
 | 018 | [FFN Registry and Component Dispatch for Model Internals](018-ffn-registry-and-model-dispatch.md) | Accepted |
 | 019 | [MoE Layer Contract (Router, Stacked Experts, Sparse Dispatch)](019-moe-layer-contract.md) | Accepted |
 | 020 | [Per-Layer Layer Types and Layer-State Contract](020-layer-state-contract.md) | Accepted |
+| 021 | [Looped Models and Per-Request Loop Count](021-looped-models-and-per-request-loop-count.md) | Accepted |
 
 ## Template
 

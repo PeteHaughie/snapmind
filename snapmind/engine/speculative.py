@@ -96,4 +96,68 @@ class ModelSpeculator(SpeculatorABC):
 
 
 # ENDANCHOR: ModelSpeculator
+
+
+# ANCHOR: LoopSpeculator
+@SPECULATOR.register("loop")
+class LoopSpeculator(SpeculatorABC):
+    """Same-checkpoint drafter using a lower loop count (Dory2 ``loop_draft`` style).
+
+    Builds a fresh layer cache (including fixed-state entries for looped/hybrid
+    models) and runs greedy decoding at *draft_loops*; the target engine then
+    verifies proposals at the request's loop count.
+    """
+
+    def __init__(self, model: torch.nn.Module, draft_loops: int = 1):
+        if draft_loops < 1:
+            raise ValueError("draft_loops must be >= 1")
+        self.model = model
+        self.draft_loops = draft_loops
+
+    def propose(self, context_ids: Sequence[int], count: int) -> list[int]:
+        if count <= 0:
+            return []
+        context = [int(t) for t in context_ids]
+        if not context:
+            return []
+        from snapmind.engine.layer_cache import init_layer_cache_entries
+        from snapmind.kv_cache.naive import NaiveKVCache
+
+        cfg = getattr(self.model, "config", None)
+        n_layers = int(getattr(cfg, "n_layers", 0))
+        n_heads = int(getattr(cfg, "n_heads", 1))
+        head_dim = getattr(cfg, "head_dim", None)
+        if head_dim is None:
+            head_dim = int(getattr(cfg, "d_model", n_heads)) // max(1, n_heads)
+        device = next(self.model.parameters()).device
+        cache = NaiveKVCache(
+            max_seq_len=len(context) + count + 1,
+            n_layers=n_layers,
+            n_heads=n_heads,
+            head_dim=int(head_dim),
+        )
+        kv_cache = init_layer_cache_entries(self.model, cache.layer_dicts(), batch_size=1)
+        self.model.eval()
+        drafts: list[int] = []
+        with torch.no_grad():
+            tokens = torch.tensor([context], dtype=torch.long, device=device)
+            logits = self.model(tokens, kv_cache=kv_cache, loop_count=self.draft_loops)
+            pos = len(context)
+            for _ in range(count):
+                token_id = int(logits[0, -1, :].argmax().item())
+                drafts.append(token_id)
+                if len(drafts) == count:
+                    break
+                next_t = torch.tensor([[token_id]], dtype=torch.long, device=device)
+                logits = self.model(
+                    next_t,
+                    kv_cache=kv_cache,
+                    position_ids=torch.tensor([pos], device=device),
+                    loop_count=self.draft_loops,
+                )
+                pos += 1
+        return drafts
+
+
+# ENDANCHOR: LoopSpeculator
 # ─── ENDSECTION: Speculative Decoding ───────────────────

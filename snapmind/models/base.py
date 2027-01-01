@@ -25,9 +25,17 @@ class BaseModelABC(nn.Module, abc.ABC):
 
     @abc.abstractmethod
     def forward(
-        self, tokens: torch.Tensor, kv_cache: dict | None = None, position_ids: torch.Tensor | None = None
+        self,
+        tokens: torch.Tensor,
+        kv_cache: dict | None = None,
+        position_ids: torch.Tensor | None = None,
+        loop_count: int | None = None,
     ) -> torch.Tensor:
-        """Run the full model on *tokens*, returning logits ``(batch, seq, vocab_size)``."""
+        """Run the full model on *tokens*, returning logits ``(batch, seq, vocab_size)``.
+
+        Dense/hybrid models ignore *loop_count*; looped models use it as the
+        per-request recurrent loop count.
+        """
 
 
 # ENDANCHOR: BaseModelABC

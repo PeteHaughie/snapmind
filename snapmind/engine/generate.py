@@ -6,6 +6,7 @@ import torch
 from snapmind.core.config import EngineConfig, IndexerConfig, resolved_layer_types
 from snapmind.core.registry import INDEXER
 from snapmind.engine.decode import decode_step
+from snapmind.engine.layer_cache import init_layer_cache_entries
 from snapmind.engine.prefill import prefill
 from snapmind.engine.speculative import SpeculatorABC, accept_prefix
 from snapmind.kv_cache.base import KVCacheABC
@@ -124,19 +125,7 @@ class GenerateEngine:
                 f"{type(self._kvcache).__name__} does not support fixed-state layers "
                 "(linear_attention); use a cache with supports_layer_state=True (e.g. NaiveKVCache)"
             )
-        try:
-            param = next(self.model.parameters())
-            device, dtype = param.device, param.dtype
-        except StopIteration:
-            device, dtype = torch.device("cpu"), torch.float32
-        for i, spec in enumerate(self._layer_specs):
-            if spec.attention == "none":
-                kv[i] = None
-            elif spec.attention == "linear_attention":
-                init_fn = getattr(self.model, "init_layer_state", None)
-                initial = init_fn(i, 1, device, dtype) if callable(init_fn) else None
-                kv[i] = {"state": initial}
-        return kv
+        return init_layer_cache_entries(self.model, kv, batch_size=1)
 
     def _prefill_suffix(
         self,
@@ -145,22 +134,40 @@ class GenerateEngine:
         kv_cache: dict,
         start_pos: int,
         device: torch.device,
+        loop_count: int | None = None,
     ) -> torch.Tensor:
         """Prefill suffix tokens in one masked pass on top of an adopted prefix KV state."""
         model.eval()
         suffix = list(suffix_ids)
+        kwargs: dict = {
+            "kv_cache": kv_cache,
+            "position_ids": torch.arange(start_pos, start_pos + len(suffix), device=device).unsqueeze(0),
+        }
+        if loop_count is not None:
+            kwargs["loop_count"] = loop_count
         with torch.no_grad():
             suffix_tensor = torch.tensor([suffix], dtype=torch.long, device=device)
-            position_ids = torch.arange(start_pos, start_pos + len(suffix), device=device).unsqueeze(0)
-            logits = model(suffix_tensor, kv_cache=kv_cache, position_ids=position_ids)
+            logits = model(suffix_tensor, **kwargs)
         return logits[:, -1, :]
 
-    def _forward_token(self, token_id: int, kv_cache: dict, position: int, device: torch.device) -> torch.Tensor:
+    def _forward_token(
+        self,
+        token_id: int,
+        kv_cache: dict,
+        position: int,
+        device: torch.device,
+        loop_count: int | None = None,
+    ) -> torch.Tensor:
         self.model.eval()
+        kwargs: dict = {
+            "kv_cache": kv_cache,
+            "position_ids": torch.tensor([position], device=device),
+        }
+        if loop_count is not None:
+            kwargs["loop_count"] = loop_count
         with torch.no_grad():
             token_tensor = torch.tensor([[token_id]], dtype=torch.long, device=device)
-            position_ids = torch.tensor([position], device=device)
-            logits = self.model(token_tensor, kv_cache=kv_cache, position_ids=position_ids)
+            logits = self.model(token_tensor, **kwargs)
         return logits[:, -1, :]
 
     async def _speculative_loop(
@@ -173,6 +180,7 @@ class GenerateEngine:
         max_tokens: int,
         temperature: float,
         sampler_kwargs: dict,
+        loop_count: int | None = None,
     ) -> AsyncIterator[str]:
         assert self._speculator is not None
         emitted = 0
@@ -186,7 +194,9 @@ class GenerateEngine:
             if emitted >= max_tokens:
                 break
 
-            base_logits = self._forward_token(next_token_id, kv_cache, step, device)
+            base_logits = self._forward_token(
+                next_token_id, kv_cache, step, device, loop_count=loop_count
+            )
             step += 1
             k = min(self._speculative_tokens, max_tokens - emitted)
             proposals = [int(t) for t in self._speculator.propose(context_ids, k)][:k]
@@ -206,7 +216,10 @@ class GenerateEngine:
                 with torch.no_grad():
                     proposal_tokens = torch.tensor([proposals], dtype=torch.long, device=device)
                     position_ids = torch.arange(step, step + k, device=device).unsqueeze(0)
-                    verify_logits = self.model(proposal_tokens, kv_cache=kv_cache, position_ids=position_ids)
+                    verify_kwargs: dict = {"kv_cache": kv_cache, "position_ids": position_ids}
+                    if loop_count is not None:
+                        verify_kwargs["loop_count"] = loop_count
+                    verify_logits = self.model(proposal_tokens, **verify_kwargs)
                 target_ids = [
                     int(self.sampler.sample(base_logits[0, :], temperature=temperature, **sampler_kwargs).item())
                 ]
@@ -234,7 +247,9 @@ class GenerateEngine:
                 accepted = proposals[:accepted_n]
                 next_token_id = target_ids[accepted_n]
                 for offset, tok in enumerate(accepted):
-                    self._forward_token(tok, kv_cache, step + offset, device)
+                    self._forward_token(
+                        tok, kv_cache, step + offset, device, loop_count=loop_count
+                    )
                 step += accepted_n
 
             for tok in accepted:
@@ -249,10 +264,12 @@ class GenerateEngine:
         prompt: str,
         max_tokens: int | None = None,
         temperature: float = 1.0,
+        loop_count: int | None = None,
         **sampler_kwargs,
     ) -> AsyncIterator[str]:
         if max_tokens is None:
             max_tokens = self._engine_config.max_tokens
+        effective_loop = loop_count if loop_count is not None else self._engine_config.loop_count
         reset = getattr(self.sampler, "reset", None)
         if callable(reset):
             reset()
@@ -276,10 +293,17 @@ class GenerateEngine:
         try:
             if matched_len == 0:
                 input_tensor = torch.tensor([input_ids], dtype=torch.long, device=device)
-                last_logits, _ = prefill(self.model, input_tensor, kv_cache)
+                last_logits, _ = prefill(
+                    self.model, input_tensor, kv_cache, loop_count=effective_loop
+                )
             else:
                 last_logits = self._prefill_suffix(
-                    self.model, input_ids[matched_len:], kv_cache, matched_len, device
+                    self.model,
+                    input_ids[matched_len:],
+                    kv_cache,
+                    matched_len,
+                    device,
+                    loop_count=effective_loop,
                 )
             if self._prefix_cache is not None:
                 self._prefix_cache.commit(input_ids, kv_cache)
@@ -298,7 +322,15 @@ class GenerateEngine:
 
         if self._speculator is not None:
             async for token in self._speculative_loop(
-                kv_cache, input_ids, next_token_id, step, device, max_tokens, temperature, sampler_kwargs
+                kv_cache,
+                input_ids,
+                next_token_id,
+                step,
+                device,
+                max_tokens,
+                temperature,
+                sampler_kwargs,
+                loop_count=effective_loop,
             ):
                 yield token
             return
@@ -315,6 +347,7 @@ class GenerateEngine:
                 self.sampler,
                 temperature=temperature,
                 position_ids=torch.tensor([step], device=device),
+                loop_count=effective_loop,
                 **sampler_kwargs,
             )
             step += 1

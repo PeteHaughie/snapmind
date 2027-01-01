@@ -41,6 +41,7 @@ class ChatRequest(BaseModel):
     mirostat_learning_rate: float | None = None
     stop: list[str] | str | None = None
     grammar: str | None = None
+    loop_count: int | None = None
 
     def stop_strings(self) -> tuple[str, ...]:
         if self.stop is None:
@@ -111,6 +112,7 @@ def prepare_chat_request(req: ChatRequest, tokenizer: Any = None) -> PreparedCha
         stop_strings=req.stop_strings(),
         stream=req.stream,
         sampler=sampler,
+        loop_count=req.loop_count,
     )
 
 

@@ -25,7 +25,11 @@ class GPT2Model(BaseModelABC):
         self.lm_head.weight = self.embed.weight
 
     def forward(
-        self, tokens: torch.Tensor, kv_cache: dict | None = None, position_ids: torch.Tensor | None = None
+        self,
+        tokens: torch.Tensor,
+        kv_cache: dict | None = None,
+        position_ids: torch.Tensor | None = None,
+        loop_count: int | None = None,
     ) -> torch.Tensor:
         x = self.embed(tokens)
         x = self.pe(x, position_ids=position_ids)

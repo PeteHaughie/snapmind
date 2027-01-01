@@ -44,3 +44,4 @@ historical records. Every experiment README should state what the result does **
 | [MoE FFN](moe-ffn/README.md) | experimental | Top-k softmax MoE router + sparse stacked-expert FFN, OLMoE family/loader, QK-norm GQA |
 | [Hybrid Layer State](hybrid-layer-state/README.md) | experimental | Per-layer `layer_types`, fixed-state layer contract, hybrid block/model, planner state bytes |
 | [GDP Mixer](gdp-mixer/README.md) | experimental | Dory2-style Gated DeltaProduct fixed-state mixer, `GDPConfig`, `tiny-hybrid-gdp` |
+| [Looped Inference](looped-inference/README.md) | experimental | Dory2-style looped model, per-request `loop_count`, last-loop KV caching, per-loop GDP state, `LoopSpeculator` |

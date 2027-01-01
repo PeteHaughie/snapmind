@@ -22,6 +22,7 @@ class PreparedChat:
     stream: bool = False
     sampler: Any = None
     prompt_tokens: int = 0
+    loop_count: int | None = None
 
 
 # ENDANCHOR: PreparedChat
@@ -111,6 +112,7 @@ async def parse_chat_stream(prepared: PreparedChat, engine: Any) -> AsyncIterato
         prepared.prompt,
         max_tokens=prepared.max_tokens,
         temperature=prepared.temperature,
+        loop_count=prepared.loop_count,
         **prepared.sampler_kwargs,
     )
     token_count = 0
