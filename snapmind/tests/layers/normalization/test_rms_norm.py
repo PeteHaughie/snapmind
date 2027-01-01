@@ -22,6 +22,7 @@ class TestRMSNormABC:
         assert m(t).shape == (2, 4)
 
     def test_registered_in_norm_registry(self):
+        import snapmind.layers.normalization.rms_norm  # noqa: F401
         from snapmind.core.registry import NORM
 
         assert "rmsnorm" in NORM
@@ -35,6 +36,7 @@ class TestRMSNorm:
         return RMSNorm(normalized_shape=32)
 
     def test_output_variance_approx_one(self, rms_norm):
+        torch.manual_seed(0)
         x = torch.randn(2, 16, 32)
         out = rms_norm(x)
         assert torch.allclose(out.std(dim=-1), torch.ones(2, 16), atol=0.2)

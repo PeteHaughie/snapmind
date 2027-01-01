@@ -25,7 +25,11 @@ class GPT2Model(BaseModelABC):
         self.lm_head.weight = self.embed.weight
 
     def forward(
-        self, tokens: torch.Tensor, kv_cache: dict | None = None, position_ids: torch.Tensor | None = None
+        self,
+        tokens: torch.Tensor,
+        kv_cache: dict | None = None,
+        position_ids: torch.Tensor | None = None,
+        loop_count: int | None = None,
     ) -> torch.Tensor:
         x = self.embed(tokens)
         x = self.pe(x, position_ids=position_ids)
@@ -45,7 +49,10 @@ ARCHITECTURE.register(
         name="gpt2",
         model_cls=GPT2Model,
         hf_repo="openai-community/gpt2",
-        default_config=dict(d_model=768, n_heads=12, n_layers=12, vocab_size=50257, max_seq_len=1024, model_type="gpt2"),
+        default_config=dict(
+            d_model=768, n_heads=12, n_layers=12, vocab_size=50257, max_seq_len=1024,
+            model_type="gpt2", feed_forward_type="dense",
+        ),
     ),
 )
 # ─── ENDSECTION: GPT-2 Model ────────────────────────────

@@ -90,3 +90,44 @@ class TestNaiveKVCacheObservability:
         usage = naive_cache.memory_usage()
         assert "num_tokens" in usage
         assert "total_bytes" in usage
+
+
+class TestNaiveKVCacheLayerState:
+    def test_supports_layer_state(self, naive_cache):
+        assert naive_cache.supports_layer_state is True
+
+    def test_state_entry_memory_and_snapshot_restore(self, naive_cache):
+        kv = naive_cache.layer_dicts()
+        kv[1] = {"state": {"s": torch.ones(2, 3), "t": torch.zeros(4)}}
+        usage = naive_cache.memory_usage()
+        assert usage["total_bytes"] == (2 * 3 + 4) * 4
+        snap = naive_cache.snapshot()
+        kv[1]["state"]["s"].add_(1)
+        naive_cache.restore(snap)
+        restored = naive_cache.layer_dicts()[1]["state"]
+        assert torch.equal(restored["s"], torch.ones(2, 3))
+        assert torch.equal(restored["t"], torch.zeros(4))
+
+    def test_none_layer_entries_are_skipped_by_evict_and_memory(self, naive_cache):
+        kv = naive_cache.layer_dicts()
+        kv[0] = None
+        naive_cache.store(1, torch.randn(1, 4, 6, 64), torch.randn(1, 4, 6, 64), 0)
+        naive_cache.evict(tokens_to_keep=2)
+        usage = naive_cache.memory_usage()
+        assert usage["num_tokens"] == 2
+        assert naive_cache.fetch(0)[0].numel() == 0
+
+    def test_store_on_state_layer_raises(self, naive_cache):
+        kv = naive_cache.layer_dicts()
+        kv[0] = {"state": torch.zeros(1, 2)}
+        with pytest.raises(RuntimeError, match="no KV storage"):
+            naive_cache.store(0, torch.randn(1, 4, 2, 64), torch.randn(1, 4, 2, 64), 0)
+
+    def test_reset_restores_kv_entries_after_state_injection(self, naive_cache):
+        kv = naive_cache.layer_dicts()
+        kv[0] = None
+        kv[1] = {"state": torch.ones(2)}
+        naive_cache.reset()
+        for i in range(2):
+            k, v = naive_cache.fetch(i)
+            assert k.numel() == 0 and v.numel() == 0

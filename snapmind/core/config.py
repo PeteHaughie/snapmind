@@ -31,6 +31,120 @@ class LoFARConfig:
 # ENDANCHOR: LoFARConfig
 
 
+# ANCHOR: LayerSpec
+@dataclass(frozen=True)
+class LayerSpec:
+    """Per-layer mixer/FFN descriptor used by :attr:`ModelConfig.layer_types`.
+
+    ``attention`` is one of ``"full_attention"``, ``"sliding_attention"``,
+    ``"linear_attention"`` (fixed-state, no KV cache), or ``"none"``.
+    ``ffn`` is one of ``"dense"`` or ``"moe"``.
+    """
+
+    attention: str = "full_attention"
+    ffn: str = "dense"
+
+    def __post_init__(self) -> None:
+        if self.attention not in ATTENTION_KINDS:
+            raise ValueError(
+                f"unknown layer attention kind '{self.attention}'; expected one of {ATTENTION_KINDS}"
+            )
+        if self.ffn not in FFN_KINDS:
+            raise ValueError(f"unknown layer ffn kind '{self.ffn}'; expected one of {FFN_KINDS}")
+
+
+ATTENTION_KINDS: tuple[str, ...] = ("full_attention", "sliding_attention", "linear_attention", "none")
+FFN_KINDS: tuple[str, ...] = ("dense", "moe")
+
+_LAYER_SHORTHANDS: dict[str, LayerSpec] = {
+    "dense": LayerSpec("full_attention", "dense"),
+    "moe": LayerSpec("full_attention", "moe"),
+    "full_attention": LayerSpec("full_attention", "dense"),
+    "sliding_attention": LayerSpec("sliding_attention", "dense"),
+    "linear_attention": LayerSpec("linear_attention", "dense"),
+    "mlp": LayerSpec("none", "dense"),
+}
+
+
+def resolve_layer_spec(entry: "LayerSpec | str | dict") -> LayerSpec:
+    """Normalize a ``layer_types`` entry (shorthand string, dict, or LayerSpec)."""
+    if isinstance(entry, LayerSpec):
+        return entry
+    if isinstance(entry, str):
+        if entry in _LAYER_SHORTHANDS:
+            return _LAYER_SHORTHANDS[entry]
+        raise ValueError(f"unknown layer type '{entry}'; expected one of {sorted(_LAYER_SHORTHANDS)}")
+    if isinstance(entry, dict):
+        return LayerSpec(**entry)
+    raise TypeError(f"layer_types entries must be LayerSpec, str, or dict; got {type(entry).__name__}")
+
+
+# ENDANCHOR: LayerSpec
+
+
+# ANCHOR: GDPConfig
+@dataclass
+class GDPConfig:
+    """Configuration for the Gated DeltaProduct (GDP) fixed-state mixer.
+
+    Field names mirror Dory2.0's ``linear_*`` config keys:
+    ``linear_num_value_heads``, ``linear_value_head_dim``,
+    ``linear_num_key_heads``, ``linear_key_head_dim``,
+    ``linear_conv_kernel_dim``, ``linear_num_householder``.
+    """
+
+    num_value_heads: int = 96
+    value_head_dim: int = 32
+    num_key_heads: int = 8
+    key_head_dim: int = 64
+    conv_kernel_dim: int = 4
+    num_householder: int = 3
+
+    def __post_init__(self) -> None:
+        if self.num_value_heads <= 0 or self.num_key_heads <= 0:
+            raise ValueError("num_value_heads and num_key_heads must be > 0")
+        if self.num_value_heads % self.num_key_heads != 0:
+            raise ValueError("num_value_heads must be a multiple of num_key_heads")
+        if self.value_head_dim <= 0 or self.key_head_dim <= 0:
+            raise ValueError("head dims must be > 0")
+        if self.conv_kernel_dim <= 0 or self.num_householder <= 0:
+            raise ValueError("conv_kernel_dim and num_householder must be > 0")
+
+
+# ENDANCHOR: GDPConfig
+
+
+# ANCHOR: MoEConfig
+@dataclass
+class MoEConfig:
+    """Configuration for mixture-of-experts feed-forward layers.
+
+    ``n_experts == 0`` means no MoE routing is configured (dense models ignore
+    this block).  Field semantics follow standard top-k token-choice MoE
+    checkpoints: ``top_k`` routed experts per token, optional ``norm_topk_prob``
+    and ``routed_scaling_factor``, and ``shared_experts`` always-on experts.
+    """
+
+    n_experts: int = 0
+    top_k: int = 2
+    d_expert: int | None = None
+    router_type: str = "topk_softmax"
+    norm_topk_prob: bool = False
+    routed_scaling_factor: float = 1.0
+    shared_experts: int = 0
+
+    def __post_init__(self) -> None:
+        if self.n_experts < 0:
+            raise ValueError("n_experts must be >= 0")
+        if self.n_experts > 0 and not (1 <= self.top_k <= self.n_experts):
+            raise ValueError(f"top_k must be in [1, n_experts]; got top_k={self.top_k}, n_experts={self.n_experts}")
+        if self.shared_experts < 0:
+            raise ValueError("shared_experts must be >= 0")
+
+
+# ENDANCHOR: MoEConfig
+
+
 # ANCHOR: ModelConfig
 @dataclass
 class ModelConfig:
@@ -59,7 +173,29 @@ class ModelConfig:
     head_dim: int | None = None
     tie_word_embeddings: bool = False
     window_size: int = 4096
+    qk_norm: bool = False
+    """Apply per-head RMSNorm to Q and K before positional encoding (Qwen3/OLMoE style)."""
     lofar_config: LoFARConfig = field(default_factory=LoFARConfig)
+    feed_forward_type: str = ""
+    """FFN registry key (e.g. ``"dense"``, ``"gated"``, ``"moe"``); empty means the model family default."""
+    linear_attention_type: str = ""
+    """Fixed-state mixer kind for ``linear_attention`` layers: ``""`` (reference linear) or ``"gdp"``."""
+    gdp: GDPConfig = field(default_factory=GDPConfig)
+    """Gated DeltaProduct mixer dimensions; used when ``linear_attention_type == "gdp"``."""
+    moe: MoEConfig = field(default_factory=MoEConfig)
+    """MoE settings; used when a layer's FFN kind is ``"moe"``."""
+    layer_types: tuple[LayerSpec | str | dict, ...] = ()
+    """Optional per-layer descriptors; empty means every layer is the family default."""
+    n_input_layers: int = 0
+    n_recurrent_layers: int = 0
+    n_output_layers: int = 0
+    n_recurrent_loops: int = 1
+    loop_conditioning_hidden_size: int = 0
+    loop_conditioning_max_loops: int = 4
+    loop_adapter_rank: int = 0
+    loop_input_mixing: bool = True
+    recurrent_kv_cache_mode: str = "last_loop"
+    """Looped models: KV cache mode for recurrent attention (``"last_loop"``)."""
 
     def __post_init__(self):
         if self.d_ff is None:
@@ -77,7 +213,42 @@ class ModelConfig:
         payload = dict(data)
         if isinstance(payload.get("lofar_config"), dict):
             payload["lofar_config"] = LoFARConfig(**payload["lofar_config"])
+        if isinstance(payload.get("moe"), dict):
+            payload["moe"] = MoEConfig(**payload["moe"])
+        if isinstance(payload.get("gdp"), dict):
+            payload["gdp"] = GDPConfig(**payload["gdp"])
+        if payload.get("layer_types") is not None:
+            payload["layer_types"] = tuple(
+                LayerSpec(**entry) if isinstance(entry, dict) else entry
+                for entry in payload["layer_types"]
+            )
         return cls(**payload)
+
+
+# ANCHOR: resolved_layer_types
+def resolved_layer_types(cfg: ModelConfig) -> tuple[LayerSpec, ...]:
+    """Return one :class:`LayerSpec` per layer, validating explicit ``layer_types``."""
+    if cfg.layer_types:
+        if len(cfg.layer_types) != cfg.n_layers:
+            raise ValueError(
+                f"layer_types has {len(cfg.layer_types)} entries but n_layers={cfg.n_layers}"
+            )
+        return tuple(resolve_layer_spec(entry) for entry in cfg.layer_types)
+    default_ffn = "moe" if cfg.feed_forward_type == "moe" else "dense"
+    return (LayerSpec(attention="full_attention", ffn=default_ffn),) * cfg.n_layers
+
+
+def layer_has_kv(spec: LayerSpec) -> bool:
+    """Whether a layer with *spec* owns a growing key/value cache."""
+    return spec.attention in ("full_attention", "sliding_attention")
+
+
+def num_kv_layers(cfg: ModelConfig) -> int:
+    """Number of layers that allocate a KV cache."""
+    return sum(1 for spec in resolved_layer_types(cfg) if layer_has_kv(spec))
+
+
+# ENDANCHOR: resolved_layer_types
 
 
 # ANCHOR: KVCacheConfig
@@ -174,6 +345,8 @@ class EngineConfig:
     device: str = "auto"
     dtype: str = "bfloat16"
     max_tokens: int = 100
+    loop_count: int | None = None
+    """Default per-request loop count for looped models; ``None`` leaves it to the model."""
 
 
 # ENDANCHOR: EngineConfig

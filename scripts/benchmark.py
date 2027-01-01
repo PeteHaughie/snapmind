@@ -11,10 +11,16 @@ Usage:
 """
 
 import argparse
+import csv
+import datetime
+import hashlib
 import json
 import pathlib
+import subprocess
 import sys
+import tempfile
 import time
+from typing import Any
 
 import torch
 
@@ -30,13 +36,38 @@ from snapmind.engine.prefill import prefill
 from snapmind.sampling.greedy import GreedySampler
 from snapmind.tokenizer.hf import HFTokenizer
 
-CORPUS_PATH = pathlib.Path(__file__).resolve().parent.parent / "docs" / "benchmarks" / "corpus.json"
+REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
+CORPUS_PATH = REPO_ROOT / "docs" / "benchmarks" / "corpus.json"
+AB_METRICS = ("prefill_ttft_ms", "decode_tok_per_sec", "cache_memory_mb")
+
+
+def prompt_sha256(prompt: str) -> str:
+    return hashlib.sha256(prompt.encode("utf-8")).hexdigest()
 
 
 def load_corpus() -> list[dict]:
     with open(CORPUS_PATH) as f:
         data = json.load(f)
-    return data["entries"]
+    entries = data["entries"]
+    for entry in entries:
+        expected = entry.get("sha256")
+        if expected is None:
+            raise ValueError(f"corpus entry '{entry.get('name')}' is missing a sha256 hash lock")
+        actual = prompt_sha256(entry["prompt"])
+        if actual != expected:
+            raise ValueError(
+                f"corpus entry '{entry.get('name')}' failed hash lock: expected {expected}, got {actual}"
+            )
+    return entries
+
+
+def git_sha() -> str:
+    try:
+        return subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=REPO_ROOT, stderr=subprocess.DEVNULL, text=True
+        ).strip()
+    except Exception:
+        return "unknown"
 
 
 def build_model(model_name: str) -> tuple[torch.nn.Module, ModelConfig]:
@@ -51,8 +82,9 @@ def build_model(model_name: str) -> tuple[torch.nn.Module, ModelConfig]:
 
 def measure_prefill(
     model: torch.nn.Module, input_ids: torch.Tensor
-) -> tuple[torch.Tensor, float]:
-    kv_cache = {i: {"k": None, "v": None} for i in range(model.config.n_layers)}
+) -> tuple[torch.Tensor, float, dict, float]:
+    config: Any = getattr(model, "config")
+    kv_cache = {i: {"k": None, "v": None} for i in range(config.n_layers)}
     t0 = time.perf_counter()
     logits, ttft = prefill(model, input_ids, kv_cache)
     t1 = time.perf_counter()
@@ -115,6 +147,18 @@ def run_benchmark(
     device = next(model.parameters()).device
     print(f"  Device: {device}, Parameters: {sum(p.numel() for p in model.parameters()):,}", file=sys.stderr)
 
+    model_dtype = str(next(model.parameters()).dtype).replace("torch.", "")
+    provenance = {
+        "dtype": model_dtype,
+        "device": str(device),
+        "torch_version": torch.__version__,
+        "git_sha": git_sha(),
+        "warmup": warmup,
+        "samples": samples,
+        "decode_steps": decode_steps,
+        "timestamp": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+    }
+
     corpus = load_corpus()
     results = []
 
@@ -164,6 +208,7 @@ def run_benchmark(
             "n_layers": cfg.n_layers,
             "n_heads": cfg.n_heads,
             "n_kv_heads": cfg.n_kv_heads,
+            **provenance,
         }
         results.append(result)
         status = (
@@ -186,8 +231,135 @@ def write_tsv(results: list[dict], file):
         print("\t".join(str(r[h]) for h in headers), file=file)
 
 
+def _read_tsv(path: pathlib.Path) -> list[dict]:
+    with open(path) as f:
+        return list(csv.DictReader(f, delimiter="\t"))
+
+
+def _run_repo_benchmark(repo: pathlib.Path, out_path: pathlib.Path, opts: argparse.Namespace) -> None:
+    cmd = [
+        sys.executable,
+        str(repo / "scripts" / "benchmark.py"),
+        "--model",
+        opts.model,
+        "--warmup",
+        str(opts.warmup),
+        "--samples",
+        str(opts.samples),
+        "--decode-steps",
+        str(opts.decode_steps),
+        "--output",
+        str(out_path),
+    ]
+    if opts.seq_lens:
+        cmd += ["--seq-lens", *[str(x) for x in opts.seq_lens]]
+    subprocess.run(cmd, check=True)
+
+
+def run_ab(opts: argparse.Namespace) -> list[dict]:
+    """Run base and candidate builds in alternating rounds and compare medians."""
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+    from bench_ab import compare_metric
+
+    tmp_root = pathlib.Path(tempfile.mkdtemp(prefix="snapmind-ab-"))
+    refs = {"base": opts.base_ref, "candidate": opts.candidate_ref}
+    worktrees: dict[str, pathlib.Path] = {}
+    rounds: dict[str, list[pathlib.Path]] = {name: [] for name in refs}
+    try:
+        for name, ref in refs.items():
+            wt = tmp_root / f"wt-{name}"
+            subprocess.run(
+                ["git", "worktree", "add", "--detach", str(wt), ref],
+                cwd=REPO_ROOT,
+                check=True,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            worktrees[name] = wt
+
+        for round_idx in range(opts.rounds):
+            order = ["base", "candidate"] if round_idx % 2 == 0 else ["candidate", "base"]
+            for name in order:
+                out_path = tmp_root / f"{name}-r{round_idx}.tsv"
+                print(f"[ab] round {round_idx + 1}/{opts.rounds}: {name}", file=sys.stderr)
+                _run_repo_benchmark(worktrees[name], out_path, opts)
+                rounds[name].append(out_path)
+
+        # (prompt, metric) -> list of values per side
+        values: dict[tuple[str, str], dict[str, list[float]]] = {}
+        for name, paths in rounds.items():
+            for path in paths:
+                for row in _read_tsv(path):
+                    for metric in AB_METRICS:
+                        key = (row["prompt"], metric)
+                        bucket = values.setdefault(key, {"base": [], "candidate": []})
+                        bucket[name].append(float(row[metric]))
+
+        results: list[dict] = []
+        for (prompt, metric), bucket in sorted(values.items()):
+            res = compare_metric(metric, bucket["base"], bucket["candidate"])
+            results.append(
+                {
+                    "prompt": prompt,
+                    "metric": metric,
+                    "base_median": f"{res.base_median:.3f}",
+                    "candidate_median": f"{res.candidate_median:.3f}",
+                    "delta": f"{res.delta:+.3f}",
+                    "noise": f"{res.noise:.3f}",
+                    "verdict": "below noise" if res.below_noise else "difference",
+                }
+            )
+        return results
+    finally:
+        for wt in worktrees.values():
+            subprocess.run(
+                ["git", "worktree", "remove", "--force", str(wt)],
+                cwd=REPO_ROOT,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        import shutil
+
+        shutil.rmtree(tmp_root, ignore_errors=True)
+
+
+def _main_ab(argv: list[str]) -> None:
+    parser = argparse.ArgumentParser(prog="benchmark.py ab", description="Alternating-round A/B benchmark comparison")
+    parser.add_argument("--base-ref", required=True, help="Git ref for the base build")
+    parser.add_argument("--candidate-ref", required=True, help="Git ref for the candidate build")
+    parser.add_argument("--rounds", type=int, default=3, help="Alternating rounds (odd count recommended)")
+    parser.add_argument("--model", default="gpt2", choices=sorted(ARCHITECTURE.list()))
+    parser.add_argument("--seq-lens", type=int, nargs="*", default=None)
+    parser.add_argument("--warmup", type=int, default=2)
+    parser.add_argument("--samples", type=int, default=3)
+    parser.add_argument("--decode-steps", type=int, default=10)
+    parser.add_argument("--output", type=str, default=None)
+    opts = parser.parse_args(argv)
+
+    rows = run_ab(opts)
+    headers = ["prompt", "metric", "base_median", "candidate_median", "delta", "noise", "verdict"]
+    if opts.output:
+        out_path = pathlib.Path(opts.output)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        with open(out_path, "w") as f:
+            writer = csv.DictWriter(f, fieldnames=headers, delimiter="\t")
+            writer.writeheader()
+            writer.writerows(rows)
+        print(f"Results written to {out_path}", file=sys.stderr)
+    else:
+        writer = csv.DictWriter(sys.stdout, fieldnames=headers, delimiter="\t")
+        writer.writeheader()
+        writer.writerows(rows)
+
+
 def main():
-    parser = argparse.ArgumentParser(description="KV cache benchmark runner")
+    if len(sys.argv) > 1 and sys.argv[1] == "ab":
+        _main_ab(sys.argv[2:])
+        return
+
+    parser = argparse.ArgumentParser(
+        description="KV cache benchmark runner (use 'benchmark.py ab ...' for A/B comparison)"
+    )
     parser.add_argument("--model", default="gpt2", choices=sorted(ARCHITECTURE.list()))
     parser.add_argument("--seq-lens", type=int, nargs="*", default=None)
     parser.add_argument("--warmup", type=int, default=2)

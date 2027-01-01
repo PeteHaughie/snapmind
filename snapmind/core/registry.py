@@ -97,6 +97,10 @@ PE: Registry = Registry("pe", expected_type=object)
 """Registry for :class:`~snapmind.layers.positional.base.PositionalEncodingABC` subclasses."""
 ACTIVATION: Registry = Registry("activation", expected_type=object)
 """Registry for :class:`~snapmind.layers.activation.base.ActivationABC` subclasses."""
+FFN: Registry = Registry("ffn", expected_type=object)
+"""Registry for :class:`~snapmind.layers.ffn_base.FFNBase` subclasses."""
+ROUTER: Registry = Registry("router", expected_type=object)
+"""Registry for :class:`~snapmind.layers.moe.base.RouterABC` subclasses."""
 KV_CACHE: Registry = Registry("kv_cache", expected_type=object)
 """Registry for :class:`~snapmind.kv_cache.base.KVCacheABC` subclasses."""
 KV_CODEC: Registry = Registry("kv_codec", expected_type=object)
@@ -117,6 +121,10 @@ VERIFIER: Registry = Registry("verifier", expected_type=object)
 """Registry for :class:`~snapmind.speculative.base.VerifierABC` subclasses."""
 KV_INDEX: Registry = Registry("kv_index", expected_type=object)
 """Registry for :class:`~snapmind.layers.indexer.base.KVIndexABC` subclasses."""
+SPECULATOR: Registry = Registry("speculator", expected_type=object)
+"""Registry for :class:`~snapmind.engine.speculative.SpeculatorABC` subclasses."""
+GRAMMAR: Registry = Registry("grammar", expected_type=object)
+"""Registry for :class:`~snapmind.sampling.grammar.GrammarABC` subclasses."""
 # ENDANCHOR: GlobalRegistrySingletons
 
 __all__ = [
@@ -126,6 +134,8 @@ __all__ = [
     "NORM",
     "PE",
     "ACTIVATION",
+    "FFN",
+    "ROUTER",
     "KV_CACHE",
     "KV_CODEC",
     "TOKENIZER",
@@ -136,5 +146,7 @@ __all__ = [
     "DRAFTER",
     "VERIFIER",
     "KV_INDEX",
+    "SPECULATOR",
+    "GRAMMAR",
 ]
 # ─── ENDSECTION: Registry ───────────────────────────────

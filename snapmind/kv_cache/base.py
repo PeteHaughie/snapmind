@@ -1,6 +1,6 @@
 # ─── SECTION: KV Cache ABC ──────────────────────────────
 import abc
-from typing import Any
+from typing import Any, Literal
 
 import torch
 
@@ -12,7 +12,13 @@ class KVCacheABC(abc.ABC):
     Subclasses manage per-layer key/value storage and expose standard lifecycle
     operations: :meth:`store`, :meth:`fetch`, :meth:`evict`, :meth:`reset`,
     and :meth:`layer_dicts`.
+
+    ``supports_layer_state`` reports whether opaque fixed-state entries
+    (``{"state": ...}`` and ``None`` for no-state layers) can live in
+    :meth:`layer_dicts` and be preserved by checkpoint snapshots.
     """
+
+    supports_layer_state: bool = False
 
     @abc.abstractmethod
     def store(self, layer_idx: int, key: torch.Tensor, value: torch.Tensor, seq_pos: int) -> None:
@@ -35,7 +41,7 @@ class KVCacheABC(abc.ABC):
         """Return a dict with memory/block statistics (keys vary by strategy)."""
 
     @abc.abstractmethod
-    def layer_dicts(self) -> dict[int, dict[str, Any]]:
+    def layer_dicts(self) -> dict[int, Any]:
         """Return the per-layer ``{layer_idx: {"k": tensor, "v": tensor}}`` dict.
 
         The returned dicts are live references — mutations by attention layers
@@ -65,4 +71,81 @@ class KVCodecABC(abc.ABC):
 
 
 # ENDANCHOR: KVCodecABC
+
+
+# ANCHOR: CheckpointableKVCacheABC
+class CheckpointableKVCacheABC(KVCacheABC):
+    """Optional KV cache contract supporting checkpoints, forks, and tentative advances.
+
+    Subclasses implement :meth:`snapshot`, :meth:`restore`, and :meth:`fork`.
+    Use :meth:`advance` to guard tentative mutations: on exception (or an
+    explicit ``abort()``) the cache returns to the snapshot; a clean exit (or
+    ``commit()``) keeps the mutation.
+    """
+
+    @abc.abstractmethod
+    def snapshot(self) -> Any:
+        """Return an immutable checkpoint handle of the current cache state."""
+
+    @abc.abstractmethod
+    def restore(self, handle: Any) -> None:
+        """Restore the cache to a handle produced by :meth:`snapshot` or :meth:`fork`."""
+
+    @abc.abstractmethod
+    def fork(self, handle: Any) -> Any:
+        """Return an independent copy of *handle* that can be restored later."""
+
+    def advance(self) -> "TentativeAdvance":
+        """Start a tentative advance that can be committed or aborted."""
+        if getattr(self, "_advance_active", False):
+            raise RuntimeError("cannot start an advance while another advance is unresolved")
+        return TentativeAdvance(self)
+
+
+class TentativeAdvance:
+    """Context manager for a tentative cache mutation.
+
+    Exiting cleanly commits; exiting with an exception aborts (restores the
+    snapshot).  ``abort()`` / ``commit()`` can also be called explicitly.
+    """
+
+    def __init__(self, cache: CheckpointableKVCacheABC):
+        self._cache = cache
+        self._snapshot = cache.snapshot()
+        self._settled = False
+        cache._advance_active = True  # type: ignore[attr-defined]
+
+    @property
+    def settled(self) -> bool:
+        return self._settled
+
+    def commit(self) -> None:
+        if self._settled:
+            return
+        self._settled = True
+        self._snapshot = None
+        self._cache._advance_active = False  # type: ignore[attr-defined]
+
+    def abort(self) -> None:
+        if self._settled:
+            return
+        snapshot = self._snapshot
+        self._snapshot = None
+        self._cache.restore(snapshot)
+        self._settled = True
+        self._cache._advance_active = False  # type: ignore[attr-defined]
+
+    def __enter__(self) -> "TentativeAdvance":
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> Literal[False]:
+        if not self._settled:
+            if exc_type is not None:
+                self.abort()
+            else:
+                self.commit()
+        return False
+
+
+# ENDANCHOR: CheckpointableKVCacheABC
 # ─── ENDSECTION: KV Cache ABC ───────────────────────────

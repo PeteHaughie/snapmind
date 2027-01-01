@@ -2,6 +2,7 @@
 import json
 from collections.abc import Callable
 
+import torch
 import torch.nn as nn
 from huggingface_hub import hf_hub_download
 from huggingface_hub.utils import EntryNotFoundError
@@ -133,6 +134,76 @@ def _remap_llama(state_dict: dict, model: nn.Module, config: ModelConfig) -> dic
 @_register_remap("mistral")
 def _remap_mistral(state_dict: dict, model: nn.Module, config: ModelConfig) -> dict:
     return _remap_llama(state_dict, model, config)
+
+
+@_register_remap("dory2")
+def _remap_dory2(state_dict: dict, model: nn.Module, config: ModelConfig) -> dict:
+    new_state: dict = {}
+    for key, tensor in state_dict.items():
+        if key == "model.embed_tokens.weight":
+            new_state["embed.weight"] = tensor
+        elif key.startswith("model.layers."):
+            new_state[key[len("model.") :]] = tensor
+        elif key.startswith("model.loop_conditioner."):
+            new_state[key[len("model.") :]] = tensor
+        elif key.startswith("model.loop_seam."):
+            new_state[key[len("model.") :]] = tensor
+        elif key.startswith("model.state_update."):
+            new_state[key[len("model.") :]] = tensor
+        elif key == "model.norm_f.weight":
+            new_state["norm_f.weight"] = tensor
+        elif key.startswith("lm_head."):
+            new_state[key] = tensor
+        else:
+            new_state[key] = tensor
+    return new_state
+
+
+@_register_remap("olmoe")
+def _remap_olmoe(state_dict: dict, model: nn.Module, config: ModelConfig) -> dict:
+    new_state: dict = {}
+    top = {
+        "model.embed_tokens.weight": "embed.weight",
+        "model.norm.weight": "norm.weight",
+        "lm_head.weight": "lm_head.weight",
+    }
+    for hf_key, local_key in top.items():
+        if hf_key in state_dict:
+            new_state[local_key] = state_dict[hf_key]
+
+    layer_map = {
+        "self_attn.q_proj": "self_attn.q_proj",
+        "self_attn.k_proj": "self_attn.k_proj",
+        "self_attn.v_proj": "self_attn.v_proj",
+        "self_attn.o_proj": "self_attn.out_proj",
+        "self_attn.q_norm": "self_attn.q_norm",
+        "self_attn.k_norm": "self_attn.k_norm",
+        "input_layernorm": "input_layernorm",
+        "post_attention_layernorm": "post_attention_layernorm",
+    }
+    n_experts = config.moe.n_experts
+    for i in range(config.n_layers):
+        for hf_name, local_name in layer_map.items():
+            hf_key = f"model.layers.{i}.{hf_name}.weight"
+            if hf_key in state_dict:
+                new_state[f"layers.{i}.{local_name}.weight"] = state_dict[hf_key]
+        gate_key = f"model.layers.{i}.mlp.gate.weight"
+        if gate_key in state_dict:
+            new_state[f"layers.{i}.mlp.router.gate.weight"] = state_dict[gate_key]
+        for local_name in ("gate_proj", "up_proj", "down_proj"):
+            parts = []
+            for j in range(n_experts):
+                key = f"model.layers.{i}.mlp.experts.{j}.{local_name}.weight"
+                if key in state_dict:
+                    parts.append(state_dict[key])
+            if len(parts) == n_experts:
+                new_state[f"layers.{i}.mlp.experts.{local_name}"] = torch.stack(parts, dim=0)
+            elif parts:
+                raise ValueError(
+                    f"olmoe checkpoint has {len(parts)}/{n_experts} experts for "
+                    f"layer {i} {local_name}; expected all or none"
+                )
+    return new_state
 
 
 @_register_remap("ministral-3-3b")

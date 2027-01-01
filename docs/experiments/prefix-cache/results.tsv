@@ -1,0 +1,6 @@
+experiment	metric_before	metric_after	conditions	status
+repeat_prompt_prefill_ms	361.8	160.6	first pass: token-by-token suffix; GPT-2 124M random bf16 CPU, 204-token prompt, block_size=16, max_blocks=64, median of 5 after 2 warmups, max_tokens=0; 192-token prefix reused, 12-token suffix	experimental
+repeat_prompt_prefill_ms_batched_suffix	360.5	34.4	same setup with one masked suffix prefill; 192-token prefix reused, 12-token suffix batched	experimental
+near_exact_repeat_prefill_ms_batched_suffix	360.5	17.0	same setup; 208-token prefix reused, 2-token suffix batched (median; first run 44.0 adds 13th block)	experimental
+prompt_tokens_prefilled_repeated_204	204	12	same setup as repeat_prompt_prefill_ms	experimental
+greedy_token_mismatches_vs_uncached	0	0	tiny GPT-2 test fixture, greedy sampling, test_generate_prefix.py	accepted

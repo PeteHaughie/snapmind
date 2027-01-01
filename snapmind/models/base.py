@@ -19,11 +19,23 @@ class BaseModelABC(nn.Module, abc.ABC):
         super().__init__()
         self.config = config
 
+    def init_layer_state(self, layer_idx: int, batch_size: int, device, dtype):
+        """Initial fixed-state payload for *layer_idx*, or ``None`` if the layer has no state."""
+        return None
+
     @abc.abstractmethod
     def forward(
-        self, tokens: torch.Tensor, kv_cache: dict | None = None, position_ids: torch.Tensor | None = None
+        self,
+        tokens: torch.Tensor,
+        kv_cache: dict | None = None,
+        position_ids: torch.Tensor | None = None,
+        loop_count: int | None = None,
     ) -> torch.Tensor:
-        """Run the full model on *tokens*, returning logits ``(batch, seq, vocab_size)``."""
+        """Run the full model on *tokens*, returning logits ``(batch, seq, vocab_size)``.
+
+        Dense/hybrid models ignore *loop_count*; looped models use it as the
+        per-request recurrent loop count.
+        """
 
 
 # ENDANCHOR: BaseModelABC

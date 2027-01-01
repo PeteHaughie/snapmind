@@ -1,0 +1,4 @@
+experiment	metric_before	metric_after	conditions	status
+advance_abort_restores_state	not supported	passes	naive and paged cache unit tests, tiny tensors	experimental
+fork_handle_isolation	not supported	passes	naive and paged cache unit tests	experimental
+snapshot_during_unresolved_advance	n/a	RuntimeError	unit tests	accepted

@@ -75,6 +75,105 @@ class TestModelConfig:
         assert restored == original
 
 
+class TestMoEConfig:
+    def test_defaults(self):
+        from snapmind.core.config import MoEConfig
+
+        cfg = MoEConfig()
+        assert cfg.n_experts == 0
+        assert cfg.top_k == 2
+        assert cfg.d_expert is None
+        assert cfg.router_type == "topk_softmax"
+        assert cfg.norm_topk_prob is False
+        assert cfg.routed_scaling_factor == 1.0
+        assert cfg.shared_experts == 0
+
+    def test_validation(self):
+        import pytest
+
+        from snapmind.core.config import MoEConfig
+
+        with pytest.raises(ValueError):
+            MoEConfig(n_experts=-1)
+        with pytest.raises(ValueError):
+            MoEConfig(n_experts=4, top_k=0)
+        with pytest.raises(ValueError):
+            MoEConfig(n_experts=4, top_k=5)
+        with pytest.raises(ValueError):
+            MoEConfig(n_experts=4, top_k=2, shared_experts=-1)
+
+    def test_model_config_round_trip_with_moe(self):
+        from snapmind.core.config import ModelConfig, MoEConfig
+
+        original = ModelConfig(
+            d_model=64,
+            n_heads=4,
+            n_layers=2,
+            moe=MoEConfig(n_experts=8, top_k=2, d_expert=32),
+            feed_forward_type="moe",
+        )
+        restored = ModelConfig.from_dict(original.to_dict())
+        assert restored == original
+        assert restored.moe.n_experts == 8
+        assert restored.moe.top_k == 2
+
+
+class TestLayerTypes:
+    def test_default_dense_resolution(self):
+        from snapmind.core.config import LayerSpec, ModelConfig, resolved_layer_types
+
+        cfg = ModelConfig(n_layers=3)
+        assert resolved_layer_types(cfg) == (LayerSpec("full_attention", "dense"),) * 3
+
+    def test_feed_forward_type_moe_sets_default_ffn_kind(self):
+        from snapmind.core.config import LayerSpec, ModelConfig, resolved_layer_types
+
+        cfg = ModelConfig(n_layers=2, feed_forward_type="moe")
+        assert resolved_layer_types(cfg) == (LayerSpec("full_attention", "moe"),) * 2
+
+    def test_explicit_layer_types_and_shorthands(self):
+        from snapmind.core.config import LayerSpec, ModelConfig, layer_has_kv, resolved_layer_types
+
+        cfg = ModelConfig(
+            n_layers=4,
+            layer_types=("full_attention", "sliding_attention", "mlp", "moe"),
+        )
+        specs = resolved_layer_types(cfg)
+        assert specs == (
+            LayerSpec("full_attention", "dense"),
+            LayerSpec("sliding_attention", "dense"),
+            LayerSpec("none", "dense"),
+            LayerSpec("full_attention", "moe"),
+        )
+        assert [layer_has_kv(spec) for spec in specs] == [True, True, False, True]
+
+    def test_layer_types_validation(self):
+        import pytest
+
+        from snapmind.core.config import ModelConfig, resolved_layer_types
+
+        with pytest.raises(ValueError, match="n_layers"):
+            resolved_layer_types(ModelConfig(n_layers=2, layer_types=("dense",)))
+
+        with pytest.raises(ValueError, match="unknown layer type"):
+            resolved_layer_types(ModelConfig(n_layers=1, layer_types=("bogus",)))
+
+        with pytest.raises(ValueError):
+            resolved_layer_types(
+                ModelConfig(n_layers=1, layer_types=({"attention": "nope", "ffn": "dense"},))
+            )
+
+    def test_layer_types_round_trip(self):
+        from snapmind.core.config import LayerSpec, ModelConfig
+
+        original = ModelConfig(
+            n_layers=2,
+            layer_types=(LayerSpec("linear_attention", "moe"), "mlp"),
+        )
+        restored = ModelConfig.from_dict(original.to_dict())
+        assert restored == original
+
+
 class TestKVCacheConfig:
     def test_default_values(self):
         from snapmind.core.config import KVCacheConfig

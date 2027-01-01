@@ -34,7 +34,8 @@ snapmind/
 │   ├── attention/              # Pluggable attention mechanisms
 │   ├── positional/             # Pluggable positional encodings
 │   ├── normalization/          # Pluggable norm layers
-│   └── activation/             # Pluggable activation functions
+│   ├── activation/             # Pluggable activation functions
+│   └── moe/                    # Router ABC/registry and sparse MoE FFN
 ├── kv_cache/                   # Pluggable KV cache strategies
 ├── tokenizer/                  # Pluggable tokenization
 ├── sampling/                   # Pluggable token selection strategies
@@ -58,6 +59,10 @@ Every swappable component type has an ABC, a Registry singleton, and a default i
 | Positional encoding | `PositionalEncodingABC` | `PE` | `"rope"` | Inside attention (Q/K or scores) |
 | Normalization | `NormABC` | `NORM` | `"rmsnorm"` | Before/after sublayers in `TransformerBlock` |
 | Activation | `ActivationABC` | `ACTIVATION` | `"swiglu"` | Inside `FeedForward` / `GatedFFN` |
+| Feed-forward block | `FFNBase` | `FFN` | `"gated"` (Llama/Mistral), `"dense"` (GPT-2), `"moe"` | Inside `TransformerBlock` / `LlamaTransformerBlock` / `MistralTransformerBlock` |
+| MoE router | `RouterABC` | `ROUTER` | `"topk_softmax"` | Inside `SparseMoE` |
+| Fixed-state mixer | `StatefulLayerABC` | (model-internal) | `LinearAttentionMixer` / `GatedDeltaProductMixer` | Inside `HybridBlock` / `Dory2Layer` (`layer_types="linear_attention"`) |
+| Looped execution | `BaseModelABC.forward(loop_count=...)` | (none) | `Dory2Model` | `GenerateEngine.generate(loop_count=...)`, serving requests |
 | KV cache | `KVCacheABC` | `KV_CACHE` | `"naive"` | Inside attention, per-layer |
 | Sampler | `SamplerABC` | `SAMPLER` | `"greedy"` | After `model.forward()` returns logits |
 | Tokenizer | `TokenizerABC` | `TOKENIZER` | `"hf"` | At pipeline boundaries (encode/decode) |
@@ -123,6 +128,7 @@ class ModelConfig:
     pe_type: str = "rope"
     norm_type: str = "rmsnorm"
     activation_type: str = "swiglu"
+    feed_forward_type: str = ""        # "" = model family default; "dense", "gated", "moe"
     kv_cache_type: str = "naive"
 ```
 
@@ -183,10 +189,13 @@ In a single forward pass, these components are independently swappable:
 | Tokenization | `tokenizer.encode()` / `decode()` | `TOKENIZER` |
 | Positional encoding on Q/K | `pe.apply_to_qk()` | `PE` |
 | KV cache store/fetch | `kv_cache.store()` / `fetch()` | `KV_CACHE` |
+| Fixed-state layer update | `layer_state["state"]` | `StatefulLayerABC` (per-layer) |
 | Attention computation | `attention.forward()` | `ATTENTION` |
 | Positional encoding on scores | `pe.apply_to_scores()` | `PE` |
 | Normalization | `norm.forward()` | `NORM` |
 | Activation function | `activation.forward()` | `ACTIVATION` |
+| Feed-forward block | block construction | `FFN` |
+| MoE expert router | `SparseMoE` construction | `ROUTER` |
 | Token selection | `sampler.sample()` | `SAMPLER` |
 
 ## Weight Loading Architecture

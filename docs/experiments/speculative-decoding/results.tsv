@@ -1,0 +1,4 @@
+experiment	metric_before	metric_after	conditions	status
+greedy_token_mismatches_vs_baseline	0	0	tiny GPT-2 tests: perfect/wrong/mixed/empty speculators, max_tokens 5-7, greedy	accepted
+accept_prefix_invariants	0 violations	0 violations	Hypothesis 50 examples, stop token never accepted	accepted
+model_forward_calls_8_tokens_same_model_drafter	9	11	tiny GPT-2 CPU random weights, k=3, ModelSpeculator uses same model (6 draft calls included); no speed claim	experimental

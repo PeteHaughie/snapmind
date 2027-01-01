@@ -1,0 +1,5 @@
+experiment	metric_before	metric_after	conditions	status
+regex_grammar_vs_python_re	not applicable	0 mismatches	Hypothesis 60 examples, 13 patterns, alphabet abc01xy!nox	accepted
+constrained_output_satisfies_grammar	not supported	passes	tiny GPT-2 fake tokenizer, regex true|false, greedy, reset across 2 calls	experimental
+stream_content_invariant_to_chunking	chunk-dependent	identical 3 chunkings	FakeEngine tokens including stop split across chunks	accepted
+finish_reason_truncation	stop	length	max_tokens=2, FakeEngine 2 tokens	accepted

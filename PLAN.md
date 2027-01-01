@@ -136,6 +136,16 @@ A pure-Python, modular transformer inference framework. No compiled extensions. 
 
 ---
 
+### Phase 5: Non-dense Architectures (proposed)
+
+See [`docs/plans/non-dense-models.md`](docs/plans/non-dense-models.md) for the full phased plan:
+component dispatch groundwork (FFN registry, layer-aware cache allocation), MoE core and first
+MoE family with loader/planning support, then per-layer layer types + layer-state contract for
+hybrid/fixed-state models, and finally looped/weight-shared depth. Phases 0–5 are implemented
+(FFN/ROUTER registries, `SparseMoE`, OLMoE loader, per-layer `layer_types` + layer-state contract/hybrid stack, Gated DeltaProduct mixer, looped Dory2 model + per-request loop count + last-loop KV caching); Phase 6 subset implemented (MoE routing trace/replay, expert-cache policy prototype), with Qwen/DeepSeek router variants and MTP drafter remaining optional. Research inputs:
+[`docs/research/dory2.md`](docs/research/dory2.md),
+[`docs/research/ssd-streaming-moe-engines.md`](docs/research/ssd-streaming-moe-engines.md).
+
 ## Testing Strategy
 
 Four categories of tests, each proving something different about the framework:

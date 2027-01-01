@@ -1,0 +1,4 @@
+experiment	metric_before	metric_after	conditions	status
+moe_sparse_vs_reference_max_abs_err_topk1	n/a	1.46e-11	tiny random MoE d_model=8 d_ff=16 n_experts=6 top_k=1 float32, 3x4x8 input; vs explicit per-token reference	experimental
+moe_sparse_vs_reference_max_abs_err_topk2	n/a	2.18e-11	tiny random MoE d_model=8 d_ff=16 n_experts=6 top_k=2 float32, 3x4x8 input; vs explicit per-token reference	experimental
+moe_sparse_vs_reference_max_abs_err_topk3	n/a	2.91e-11	tiny random MoE d_model=8 d_ff=16 n_experts=6 top_k=3 float32, 3x4x8 input; vs explicit per-token reference	experimental

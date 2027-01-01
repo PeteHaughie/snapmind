@@ -10,12 +10,18 @@ snapmind is the opposite: **everything is a plugin**. Want to test a sentence-le
 
 ## Status
 
-Phase 4 complete (serving + polish). Lookahead Sparse Attention (FlashMemory-style) implemented and trained. EmbedKV embedded KV-cache codec, JIT speculative drafter, PEND concurrent verifier, SIEVE sparse KV index, and LoFaR RoPE extension added (all experimental).
+Phase 4 complete (serving + polish). Lookahead Sparse Attention (FlashMemory-style) implemented and trained. EmbedKV embedded KV-cache codec, JIT speculative drafter, PEND concurrent verifier, SIEVE sparse KV index, LoFaR RoPE extension, prefix cache, checkpointable KV caches, speculative decoding, grammar-constrained sampling, chunk-invariant chat streaming, and memory-fit planner added (experimental unless noted). Non-dense groundwork started: FFN registry, `MoEConfig`/`layer_types` config, experimental MoE (top-k router + sparse stacked-expert FFN, OLMoE family/loader, QK-norm GQA), hybrid per-layer stacks with a fixed-state layer contract (`tiny-hybrid`), a Gated DeltaProduct (GDP) fixed-state mixer (`tiny-hybrid-gdp`), looped weight-shared models with per-request loop count (`dory2`, `tiny-dory2`, last-loop KV caching, loop drafting), plus MoE routing trace/replay and an expert-cache policy prototype; plan in [`docs/plans/non-dense-models.md`](docs/plans/non-dense-models.md). 890 tests (including property-based), clean lint + type check.
 
 ## Features
 
 - **Pure Python** — no compiled extensions required. PyTorch-powered.
-- **Pluggable everything** — attention (SDPA, GQA, MLA), KV cache (naive, sliding window, paged, tiered, embed_kv codec), positional encoding (learned, RoPE, none), normalization (LayerNorm, RMSNorm), activation (GELU, SiLU), sampler (greedy, temperature, top-p, top-k, mirostat), tokenizer (HF). All via string-key registries.
+- **Pluggable everything** — attention (SDPA, GQA, MLA), KV cache (naive, sliding window, paged, tiered, embed_kv codec), positional encoding (learned, RoPE, none), normalization (LayerNorm, RMSNorm), activation (GELU, SiLU), feed-forward (`FFN` registry: `dense`, `gated` via `feed_forward_type`), sampler (greedy, temperature, top-p, top-k, mirostat), tokenizer (HF). All via string-key registries.
+- **Non-dense model groundwork** — `MoEConfig` (experts, top-k, shared experts) and per-layer `layer_types` (`LayerSpec`, `resolved_layer_types`) in config; planner counts KV layers from the resolved layer types. See the phased plan for MoE, hybrid, fixed-state, and looped models in [`docs/plans/non-dense-models.md`](docs/plans/non-dense-models.md).
+- **MoE support (experimental)** — `ROUTER` registry (`topk_softmax`) and `SparseMoE` FFN (`FFN` key `"moe"`) with stacked per-expert weights and active-expert sparse dispatch; optional shared experts and opt-in routing counts. OLMoE architectures (`olmoe`, `tiny-moe`) reuse the Llama stack plus per-head Q/K RMSNorm (`qk_norm`), and the safetensors loader stacks per-expert checkpoint keys. See [`docs/experiments/moe-ffn/`](docs/experiments/moe-ffn/README.md).
+- **Hybrid layer stacks & layer-state contract (experimental)** — per-layer `layer_types` select `full_attention`, `sliding_attention`, `linear_attention` (fixed state), or MLP-only layers, each with its own FFN kind. `StatefulLayerABC` + `LinearAttentionMixer` carry fixed per-layer state in the cache dict (`{"state": ...}`) alongside KV entries; `NaiveKVCache` snapshots/restores opaque state, `HybridModel` (`tiny-hybrid`) runs mixed stacks, planner counts state bytes, and `PrefixCache` rejects non-full-attention models. See [`docs/experiments/hybrid-layer-state/`](docs/experiments/hybrid-layer-state/README.md).
+- **Gated DeltaProduct mixer (experimental)** — `GatedDeltaProductMixer` (`linear_attention_type="gdp"`, `GDPConfig`) implements Dory2.0's fixed-state GDP layer: stateful causal conv, Householder delta-rule updates (`num_householder` per token), gated group RMSNorm, and Dory2-compatible parameter names/shapes. `tiny-hybrid-gdp` exercises it inside `HybridModel`. See [`docs/experiments/gdp-mixer/`](docs/experiments/gdp-mixer/README.md).
+- **Looped models (experimental)** — Dory2-style `Dory2Model` (`dory2`, `tiny-dory2`): input block → weight-shared recurrent block × per-request `loop_count` with adaptive-delta state updates and loop conditioning → output block; NoPE GQA with last-loop KV caching, per-loop GDP state, loop seam/conditioner modules, `_remap_dory2` loader, `LoopSpeculator` (`SPECULATOR["loop"]`), and `loop_count` threaded through engine/CLI/OpenAI requests. See [`docs/experiments/looped-inference/`](docs/experiments/looped-inference/README.md).
+- **MoE routing trace & expert-cache policy (experimental)** — `RouteRecorder` hooks `SparseMoE` layers to record `(indices, weights, counts)` and `replay_forward` forces recorded routes for one forward; `LeasedExpertCache` + `DemandFrequencyPolicy` prototype demand-frequency admission with epoch aging, lease-pinned eviction, prefetch excluded from demand, and hit/miss/byte stats on an in-memory tier. See [`docs/experiments/moe-routing-trace/`](docs/experiments/moe-routing-trace/README.md) and [`docs/experiments/expert-cache-policy/`](docs/experiments/expert-cache-policy/README.md).
 - **Per-file model architectures** — one file per model family (`llama.py`, `gpt2.py`, `mistral.py`).
 - **Real model weights** — load from safetensors and PyTorch state dicts.
 - **Async-native API** — streaming generation out of the box. OpenAI-compatible server dispatches samplers via registry (ADR 007).
@@ -29,8 +35,14 @@ Phase 4 complete (serving + polish). Lookahead Sparse Attention (FlashMemory-sty
 - **PEND concurrent verifier (experimental)** — registry-based relaxed speculative verifier (`VERIFIER`, key `pend`) with target-relative admission, confidence-weighted shared evidence, concurrent pending mismatches, and bounded-window early rejection.
 - **Lookahead Sparse Indexer** — dual-encoder neural memory indexer (FlashMemory-style) with decoupled training on PG-19; sigmoid-gated matching scores for KV chunk selection.
 - **SIEVE sparse KV index (experimental)** — registry-based cluster index (`KV_INDEX`, key `sieve`) with query-induced robust metric, target-weighted Lloyd clustering, CG centroids, and estimate-aware sparse attention.
-- **Property-based tests** — 49 hypothesis tests fuzzing samplers, config, registry, attention masks, and KV cache invariants.
-- **Benchmark corpus** — standardised prompt corpus and runner for KV cache performance measurement (TTFT, decode throughput, memory).
+- **Prefix cache (opt-in)** — path-keyed shared KV blocks with exact-block hits, reference-sharing, and worth-based eviction (`PrefixCache` passed to `GenerateEngine`).
+- **Checkpointable KV caches** — optional `CheckpointableKVCacheABC` with snapshot/restore/fork and tentative `advance()` commit/abort (naive + paged implemented).
+- **Speculative decoding (experimental)** — swappable `SpeculatorABC` drafter plugin, single `accept_prefix` rule, greedy-only tentative verification on `NaiveKVCache`, and suffix causal masks for correct multi-token cached forwards.
+- **Grammar-constrained sampling (experimental)** — `GrammarABC` registry with pure-Python regex NFA base, `ConstrainedSampler` decorator, and optional `grammar` request field.
+- **Chunk-invariant chat streaming** — prepared requests own prompt/sampler/grammar/stops/limits; bounded-lookbehind stop matching; `stop` vs `length` finish reasons; token-based usage.
+- **Memory-fit planner** — `snapmind plan` estimates weights + KV cache bytes from config on a meta device, no weight loading.
+- **Property-based tests** — Hypothesis tests fuzzing samplers, config, registry, attention masks, prefix sharing, and KV cache invariants.
+- **Benchmark corpus** — hash-locked prompt corpus and runner with provenance columns, plus alternating-round A/B comparison that reports sub-noise deltas as `below noise` (TTFT, decode throughput, memory).
 
 ## Quick Start
 
@@ -43,6 +55,9 @@ uv run python -m snapmind.serving.cli serve --model llama --port 8000
 
 # List available models
 uv run python -m snapmind.serving.cli list
+
+# Estimate memory fit without loading weights
+uv run python -m snapmind.serving.cli plan --model gpt2 --dtype bfloat16 --budget-mb 1024
 ```
 
 Or in Python:
@@ -93,6 +108,7 @@ snapmind's architecture draws from several projects:
 - **Modular (MAX + Mojo)** — the [Modular Platform](https://github.com/modular/modular) demonstrated three patterns that influenced snapmind's evolution: (1) a `SupportedArchitecture` dataclass pattern that separates architecture metadata from model implementation, keeping registration concerns cleanly decoupled; (2) a composite config model that auto-routes CLI flags to sub-configs (sampling, runtime, profiling); and (3) per-architecture weight format adapters for loading from multiple checkpoint formats.
 - **Comment Anchors (VSCode)** — SECTION/ANCHOR markers for AI-navigable source code, inspired by VSCode comment anchor extensions.
 - **CLAUDE.md / MADR** — Memory files, agent configuration, and Architecture Decision Records for persistent agent context and structured decision logging.
+- **Magnitude** — Its local inference engine (path-keyed prefix cache, logical-vs-physical KV state, speculative seam, prepared chat contracts, measurement discipline) informed SnapMind's `PrefixCache`, checkpointable KV caches, speculative decoding seam, grammar/stream parser contracts, and benchmark provenance/A-B tooling; see [`docs/research/magnitude.md`](docs/research/magnitude.md).
 
 ## AI Collaboration
 
@@ -103,6 +119,7 @@ snapmind is designed for AI-assisted engineering. The codebase uses structured m
 - **`docs/adr/`** — Architecture Decision Records prevent contradictory decisions across sessions
 - **`docs/experiments/`** — Every paper-based implementation logged with status, results, and rejection reason
 - **`docs/benchmarks/`** — Standardised prompt corpus, runner, and per-model results for KV cache performance measurement
+- **`docs/research/`** — Primary-source notes on external projects (ranked borrowables + what not to copy)
 - **`.agents/`** — Tool-specific instructions for AI coding agents
 - **`MEMORY.md`** — Persistent session context so agents don't lose focus between invocations
 
@@ -121,8 +138,10 @@ snapmind/
 ├── loaders/       # Weight format loaders
 ├── serving/       # CLI and HTTP server
 ├── docs/
-│   ├── adr/       # Architecture Decision Records
+│   ├── adr/       # Architecture Decision Records (with Invariants)
+│   ├── plans/     # Multi-phase implementation plans
 │   ├── experiments/  # One folder per tested paper/idea
+│   ├── research/     # Primary-source notes on external projects
 │   └── benchmarks/   # Corpus, runner, and results for KV cache measurement
 └── MEMORY.md      # Session-persistent agent context
 ```

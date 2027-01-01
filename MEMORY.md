@@ -21,6 +21,12 @@ Phases 0-3 complete. Phase 4 in progress. 313 tests passing. 4 models: GPT-2, Ll
 - (2026-06-14) MLA (MultiHeadLatentAttention): DeepSeek-style compressed KV cache
 - (2026-06-15) ADR 007: Registry-native OpenAI API server (Proposed)
 - (2026-06-15) Modular platform research: SupportedArchitecture pattern, composite config, weight adapters
+- (2027-01-01) Non-dense plan Phase 0: FFN registry (`FFNBase`, dense/gated), `feed_forward_type`, `MoEConfig` + `LayerSpec`/`layer_types` config, planner counts KV layers via `resolved_layer_types` (ADR 018)
+- (2027-01-01) Non-dense plan Phases 1–2: `ROUTER` registry + `topk_softmax`, `SparseMoE` (`FFN["moe"]`, stacked `(E, out, in)` experts, active-expert dispatch, optional shared experts/route counts), OLMoE family + `tiny-moe`, QK-norm GQA, OLMoE loader remap (ADR 019)
+- (2027-01-01) Non-dense plan Phase 3: per-layer `layer_types` (`LayerSpec`), `StatefulLayerABC` + `LinearAttentionMixer`, hybrid cache entries (`{"state": ...}` / `None`), `NaiveKVCache.supports_layer_state`, engine state init + PrefixCache guard, `HybridModel`/`tiny-hybrid`, planner `state_bytes` (ADR 020)
+- (2027-01-01) Non-dense plan Phase 4: `GatedDeltaProductMixer` (`layers/recurrent/gdp.py`) with stateful causal conv + Householder delta recurrence + gated group RMSNorm, `GDPConfig` / `linear_attention_type="gdp"`, `tiny-hybrid-gdp`, reference-equivalence and chunked-prefill tests
+- (2027-01-02) Non-dense plan Phase 5: per-request `loop_count` seam (forward/engine/prefill/decode/CLI/OpenAI), `Dory2Model` (`dory2` 52-layer real config + `tiny-dory2`) with loop seam/conditioning/state update, NoPE attention with last-loop KV overwrite, per-loop GDP state, `LoopSpeculator` (`SPECULATOR["loop"]`), `_remap_dory2`, planner per-loop state bytes (ADR 021)
+- (2027-01-02) Non-dense plan Phase 6 subset: `SparseMoE` forced one-shot routing + `RouteRecorder`/`replay_forward` routing trace; `DemandFrequencyPolicy` + `LeasedExpertCache` in-memory expert-cache policy prototype (demand-frequency aging, leases, prefetch excluded from demand); Qwen/DeepSeek MoE variants and MTP drafter still optional future work
 
 ## Open Questions
 - Benchmark corpus for KV cache performance measurement

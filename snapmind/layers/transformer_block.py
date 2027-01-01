@@ -4,7 +4,7 @@ import torch.nn as nn
 
 from snapmind.core.config import ModelConfig
 from snapmind.layers.attention.sdpa import ScaledDotProductAttention, create_causal_mask, create_suffix_causal_mask
-from snapmind.layers.feed_forward import FeedForward
+from snapmind.layers.ffn import build_ffn
 from snapmind.layers.normalization.layer_norm import LayerNorm
 
 
@@ -21,12 +21,7 @@ class TransformerBlock(nn.Module):
         )
         self.ln1 = LayerNorm(normalized_shape=config.d_model, eps=config.norm_eps)
         self.ln2 = LayerNorm(normalized_shape=config.d_model, eps=config.norm_eps)
-        self.feed_forward = FeedForward(
-            d_model=config.d_model,
-            d_ff=d_ff,
-            activation_type=config.activation_type,
-            dropout=config.dropout,
-        )
+        self.feed_forward = build_ffn(config, d_ff=d_ff, default_type="dense")
 
     def forward(
         self, x: torch.Tensor, kv_cache: dict | None = None, position_ids: torch.Tensor | None = None
