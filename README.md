@@ -10,7 +10,7 @@ snapmind is the opposite: **everything is a plugin**. Want to test a sentence-le
 
 ## Status
 
-Phase 4 complete (serving + polish). Lookahead Sparse Attention (FlashMemory-style) implemented and trained. EmbedKV embedded KV-cache codec, JIT speculative drafter, and SIEVE sparse KV index added (all experimental). 517 tests, clean lint + type check.
+Phase 4 complete (serving + polish). Lookahead Sparse Attention (FlashMemory-style) implemented and trained. EmbedKV embedded KV-cache codec, JIT speculative drafter, PEND concurrent verifier, and SIEVE sparse KV index added (all experimental).
 
 ## Features
 
@@ -25,6 +25,7 @@ Phase 4 complete (serving + polish). Lookahead Sparse Attention (FlashMemory-sty
 - **Tiered KV cache** — fixed-size GPU pool with CPU backing, chunk-based eviction, sink+window pinning.
 - **JIT speculative drafter (experimental)** — registry-based online kernel-ridge drafter (`DRAFTER`, key `jit_kernel`) with closed-form add/forget updates and chain speculative verification helpers.
 - **EmbedKV codec (experimental)** — registry-based offline KV codec (`KV_CODEC`, key `embed_kv`): cross-layer KLT + token DCT + sensitivity/recency weights + embedded RD-slope-ordered bit planes with prefix decode.
+- **PEND concurrent verifier (experimental)** — registry-based relaxed speculative verifier (`VERIFIER`, key `pend`) with target-relative admission, confidence-weighted shared evidence, concurrent pending mismatches, and bounded-window early rejection.
 - **Lookahead Sparse Indexer** — dual-encoder neural memory indexer (FlashMemory-style) with decoupled training on PG-19; sigmoid-gated matching scores for KV chunk selection.
 - **SIEVE sparse KV index (experimental)** — registry-based cluster index (`KV_INDEX`, key `sieve`) with query-induced robust metric, target-weighted Lloyd clustering, CG centroids, and estimate-aware sparse attention.
 - **Property-based tests** — 49 hypothesis tests fuzzing samplers, config, registry, attention masks, and KV cache invariants.

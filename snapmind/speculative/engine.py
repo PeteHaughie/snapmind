@@ -13,7 +13,8 @@ from typing import Any, cast
 import torch
 import torch.nn as nn
 
-from snapmind.speculative.base import DrafterABC, TrainingPair
+from snapmind.core.registry import VERIFIER
+from snapmind.speculative.base import DrafterABC, TrainingPair, VerifierABC
 
 
 # ─── SECTION: Model Feature Extraction ────────────────────
@@ -199,13 +200,22 @@ def speculative_generate_tokens(
     temperature: float = 0.0,
     generator: torch.Generator | None = None,
     max_draft_len: int | None = None,
+    verifier: VerifierABC | str | None = None,
+    verifier_config: Any = None,
 ) -> list[int]:
     """Generate tokens with chain speculation and online drafter updates.
 
-    ``temperature <= 0`` performs exact greedy speculative decoding; with an
-    exact drafter update rule and causal verification the returned tokens match
-    sequential greedy decoding.  For ``temperature > 0`` standard speculative
-    sampling is used, preserving the target distribution.
+    With the default ``verifier=None`` (strict verification), ``temperature <= 0``
+    performs exact greedy speculative decoding; with an exact drafter update
+    rule and causal verification the returned tokens match sequential greedy
+    decoding.  For ``temperature > 0`` standard speculative sampling is used,
+    preserving the target distribution.
+
+    A custom ``verifier`` (a :class:`VerifierABC` instance or registry key)
+    defines its own acceptance behavior and decoding constraints; its
+    ``validate_decoding(temperature=...)`` hook is called before prefill.
+    Relaxed verifiers such as ``"pend"`` are greedy-only and do not preserve the
+    strict greedy-equivalence or target-sampling distribution guarantees above.
     """
     if max_new_tokens < 0:
         raise ValueError("max_new_tokens must be non-negative")
@@ -217,6 +227,22 @@ def speculative_generate_tokens(
         raise ValueError("prompt must contain at least 2 tokens")
     if max_new_tokens == 0:
         return []
+    verifier_obj: VerifierABC | None
+    if verifier is None:
+        verifier_obj = None
+    elif isinstance(verifier, str):
+        # Ensure built-in verifier registrations exist before resolving a
+        # string key in a fresh process.
+        import snapmind.speculative.pend  # noqa: F401
+
+        create_kwargs: dict[str, Any] = {}
+        if verifier_config is not None:
+            create_kwargs["config"] = verifier_config
+        verifier_obj = VERIFIER.create(verifier, **create_kwargs)
+    else:
+        verifier_obj = verifier
+    if verifier_obj is not None:
+        verifier_obj.validate_decoding(temperature=temperature)
 
     embed = getattr(model, "embed", None)
     head = getattr(model, "lm_head", None)
@@ -295,9 +321,15 @@ def speculative_generate_tokens(
             for entry in kv_cache.values():
                 entry.pop("_defer_trim", None)
 
-        accepted, corrected = speculative_verify(
-            verify_logits[0], draft_tokens, draft_probs, temperature=temperature, generator=generator
-        )
+        if verifier_obj is None:
+            accepted, corrected = speculative_verify(
+                verify_logits[0], draft_tokens, draft_probs, temperature=temperature, generator=generator
+            )
+        else:
+            verified = verifier_obj.verify(
+                verify_logits[0], draft_tokens, draft_probs, temperature=temperature, generator=generator
+            )
+            accepted, corrected = verified.accepted, verified.corrected_token
 
         for tok in draft_tokens[:accepted]:
             if len(output) < max_new_tokens:

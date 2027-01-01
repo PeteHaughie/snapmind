@@ -42,3 +42,41 @@ class DrafterABC(abc.ABC):
 
 # ENDANCHOR: DrafterABC
 # ─── ENDSECTION: Speculative Drafter ABC ─────────────────
+
+
+# ANCHOR: VerificationResult
+@dataclass
+class VerificationResult:
+    """Outcome of verifying a draft chain against cached target outputs."""
+
+    accepted: int
+    corrected_token: int
+
+
+# ENDANCHOR: VerificationResult
+
+
+# ANCHOR: VerifierABC
+class VerifierABC(abc.ABC):
+    """Base class for speculative-decoding verification policies."""
+
+    def validate_decoding(self, *, temperature: float) -> None:
+        """Validate decoding parameters before generation starts.
+
+        Subclasses whose verification only supports some decoding modes (for
+        example greedy-only verification) override this to raise ``ValueError``
+        up front instead of failing at the first verification call.
+        """
+        return None
+
+    @abc.abstractmethod
+    def verify(
+        self,
+        target_logits: torch.Tensor,
+        draft_tokens: Sequence[int],
+        draft_probs: Sequence[torch.Tensor | None] | None = None,
+        *,
+        temperature: float = 0.0,
+        generator: torch.Generator | None = None,
+    ) -> VerificationResult:
+        """Verify *draft_tokens* against target logits ``(V+1, vocab)``."""

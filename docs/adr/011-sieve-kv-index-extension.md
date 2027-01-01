@@ -1,4 +1,4 @@
-# ADR 010: Sparse KV-Index Extension Point
+# ADR 011: Sparse KV-Index Extension Point
 
 ## Status
 

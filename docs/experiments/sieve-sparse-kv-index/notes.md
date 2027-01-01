@@ -46,7 +46,7 @@
 
 1. Added `SieveConfig` (`snapmind/core/config.py`), `KV_INDEX` registry
    (`snapmind/core/registry.py`), `KVIndexABC` (`snapmind/layers/indexer/base.py`),
-   and ADR 010.
+   and ADR 011.
 2. Implemented `sieve.py` math helpers: Sigma_rho, symmetric metric square
    roots with MPS CPU eigen fallback, target weights, assignment cost, CG solver.
 3. Implemented `SieveKVIndex.build` with segment splitting, per-segment Lloyd
