@@ -31,3 +31,4 @@ docs/experiments/<short-descriptive-name>/
 | [Just-in-Time Speculative Decoding](just-in-time-speculative/README.md) | experimental | Online kernel-ridge drafter with closed-form add/forget updates |
 | [PEND Concurrent Verifier](pend-concurrent-verifier/README.md) | experimental | Concurrent relaxed speculative verification with pending mismatch states |
 | [EmbedKV](embed-kv/README.md) | experimental | Embedded transform KV cache codec (KLT + token DCT + RD bit planes) |
+| [SIEVE Sparse KV Index](sieve-sparse-kv-index/README.md) | experimental | Query-induced target-weighted clustering index for sparse attention |
