@@ -1,4 +1,4 @@
-# ADR 010: LoFaR Band-Aware Attention Scoring Extension
+# ADR 012: LoFaR Band-Aware Attention Scoring Extension
 
 ## Status
 
