@@ -86,7 +86,6 @@ def lofar_attention_logits(
     if config.strength_c < 0:
         raise ValueError("strength_c must be non-negative")
 
-    out_dtype = q.dtype
     work_dtype = torch.float64 if q.dtype == torch.float64 else torch.float32
     device = q.device
     batch = int(q.shape[0])
@@ -179,7 +178,9 @@ def lofar_attention_logits(
 
     far_choice = torch.where(sink_k_b, sink_logits, far_scaled)
     combined = torch.where(near_b, full_logits, far_choice)
-    return combined.to(dtype=out_dtype)
+    # Keep low-precision (e.g. float16/bfloat16) inputs in float32 so large
+    # amplified logits are not cast to a narrow dtype before attention scaling.
+    return combined
 
 
 # ─── SECTION: LoFaR Positional Encoding ───────────────────

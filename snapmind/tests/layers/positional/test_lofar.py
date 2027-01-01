@@ -349,6 +349,26 @@ class TestLoFARMath:
         out64 = lofar_attention_logits(q64, k64, pos, pos, cfg, theta=10000.0)
         assert out64.dtype == torch.float64
 
+    def test_float16_logits_stay_float32_and_avoid_overflow(self):
+        q = torch.full((1, 1, 1, 128), 22.0, dtype=torch.float16)
+        k = torch.zeros(1, 1, 2, 128, dtype=torch.float16)
+        k[:, :, 1, :] = 22.0  # non-sink key; sink key 0 is zero
+        qpos = torch.tensor([4])
+        kpos = torch.tensor([0, 1])
+        cfg = LoFARConfig(
+            window_near=1,
+            first_low_band=0,
+            strength_c=1.0,
+            offset_delta=0.0,
+            num_sinks=1,
+            training_length=2,
+        )
+        logits = lofar_attention_logits(q, k, qpos, kpos, cfg, theta=1.0)
+        assert logits.dtype == torch.float32
+        assert torch.isfinite(logits).all()
+        # Far non-sink raw logit exceeds float16 max (~65504) but stays finite.
+        assert float(logits[0, 0, 0, 1].item()) > 65504.0
+
 
 class TestLoFARModelIntegration:
     def _config(self, pe_type, lofar_config=None):
@@ -429,6 +449,30 @@ class TestLoFARModelIntegration:
             decode_out, _ = attn(x[:, 4:5], kv_cache=kv_cache, position_ids=positions[:, 4:5])
             full_out, _ = attn(x, position_ids=positions)
             assert torch.allclose(decode_out, full_out[:, 4:5], atol=1e-5)
+
+    def test_gqa_lofar_float16_produces_finite_output(self):
+        from snapmind.layers.attention.gqa import GroupedQueryAttention
+
+        pe = LoFARPositionalEncoding(
+            dim=8,
+            max_seq_len=32,
+            theta=10000.0,
+            config=LoFARConfig(
+                window_near=2,
+                first_low_band=1,
+                strength_c=1.0,
+                offset_delta=0.5,
+                num_sinks=1,
+                training_length=4,
+            ),
+        )
+        attn = GroupedQueryAttention(d_model=16, n_heads=2, n_kv_heads=1, pe=pe).half().eval()
+        x = torch.randn(1, 5, 16).half()
+        with torch.no_grad():
+            out, weights = attn(x)
+        assert out.dtype == torch.float16
+        assert torch.isfinite(out).all()
+        assert torch.isfinite(weights).all()
 
     def test_gqa_passes_mask_to_lofar_scorer(self):
         from snapmind.layers.attention.gqa import GroupedQueryAttention

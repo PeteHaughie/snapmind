@@ -122,7 +122,7 @@ class GroupedQueryAttention(AttentionABC):
         attn_weights = F.softmax(attn, dim=-1)
         attn_weights = F.dropout(attn_weights, p=self.dropout, training=self.training)
 
-        out = torch.matmul(attn_weights, v)
+        out = torch.matmul(attn_weights.to(dtype=v.dtype), v)
         out = self._merge_heads(out)
         out = self.out_proj(out)
         return out, attn_weights

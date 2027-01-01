@@ -61,4 +61,7 @@
   without per-band host synchronization.
 - `training_length` is a config knob defaulting to 8192 (Llama-3-8B training
   window) rather than inferred from checkpoints.
+- Low-precision (float16/bfloat16) Q/K inputs keep LoFaR logits in float32
+  through attention scaling and softmax; attention weights are cast to the
+  value dtype before the value matmul to avoid narrow-dtype logit overflow.
 - No paper repository code executed; no model weights downloaded.
