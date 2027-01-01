@@ -152,14 +152,13 @@ def lofar_attention_logits(
     sink_visible = causal_sink.unsqueeze(1)  # (B, 1, Q, K)
     if mask is not None:
         mask_b = mask.to(device=device)
-        if mask_b.ndim == 2:
-            mask_b = mask_b.unsqueeze(0).unsqueeze(0)  # (1, 1, Q, K)
-        elif mask_b.ndim == 3:
-            # PyTorch adds a 3-D (H, Q, K) mask to (B, H, Q, K) logits by
-            # broadcasting it across the batch dimension.
-            mask_b = mask_b.unsqueeze(0)  # (1, H, Q, K)
-        elif mask_b.ndim != 4:
-            raise ValueError("mask must be 2-D, 3-D, or 4-D")
+        if mask_b.ndim > 4:
+            raise ValueError("mask must have at most 4 dimensions")
+        # Left-pad broadcastable mask shapes to (1, ..., 1, ..., Q, K) so
+        # (K,), (Q, K), (H, Q, K), and 4-D masks follow GQA's additive-mask
+        # broadcasting convention.
+        while mask_b.ndim < 4:
+            mask_b = mask_b.unsqueeze(0)
         sink_visible = sink_visible & torch.isfinite(mask_b)
     masked_sink = torch.where(
         sink_visible,

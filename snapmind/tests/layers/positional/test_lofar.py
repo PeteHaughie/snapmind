@@ -320,6 +320,36 @@ class TestLoFARMath:
         logits2 = lofar_attention_logits(q2, k2, positions, positions, cfg, mask=mask)
         assert logits2.shape == (2, 2, 5, 5)
 
+    def test_one_dimensional_key_mask_broadcasts_like_gqa_mask_addition(self):
+        q, k = make_qk(seed=11, B=2, H=2, Q=5, K=5, d=8)
+        positions = torch.arange(5)
+        cfg = LoFARConfig(
+            window_near=1,
+            first_low_band=0,
+            strength_c=2.0,
+            offset_delta=0.0,
+            num_sinks=2,
+            training_length=2,
+        )
+        key_mask = torch.zeros(5, dtype=torch.float64)
+        key_mask[1] = float("-inf")
+        logits = lofar_attention_logits(q, k, positions, positions, cfg, mask=key_mask)
+        assert logits.shape == (2, 2, 5, 5)
+        full_mask = key_mask.unsqueeze(0).expand(5, 5)
+        reference = lofar_attention_logits(q, k, positions, positions, cfg, mask=full_mask)
+        assert torch.allclose(logits, reference, atol=1e-12)
+
+        from snapmind.layers.attention.gqa import GroupedQueryAttention
+
+        pe = LoFARPositionalEncoding(dim=8, max_seq_len=32, theta=10000.0, config=cfg)
+        attn = GroupedQueryAttention(d_model=16, n_heads=2, n_kv_heads=1, pe=pe)
+        x = torch.randn(2, 5, 16)
+        with torch.no_grad():
+            out, weights = attn(x, mask=key_mask.float())
+        assert out.shape == (2, 5, 16)
+        assert torch.isfinite(out).all()
+        assert torch.all(weights[..., 1] == 0)
+
     def test_logits_avoid_host_item_sync(self, monkeypatch):
         q, k = make_qk(seed=8, B=1, H=2, Q=6, K=6, d=8)
         pos = torch.arange(6)
