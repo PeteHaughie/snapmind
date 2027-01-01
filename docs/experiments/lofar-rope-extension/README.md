@@ -67,7 +67,8 @@ attention plugins.
   formula and are invariant to high-band perturbations; far sink logits keep
   high bands at true distance and low bands fixed; sink-pivot scaling matches
   Eq. 7–8 with offset; near and sink logits are not scaled; query within
-  training window insensitive to offset.
+  training window insensitive to offset; batched positions match independent
+  per-batch calls; fixed-angle scoring avoids host `.item()` sync.
 - **Architecture conformance:** tiny Llama with `pe_type="lofar"` matches the
   equivalent RoPE model token-for-token when all pairs are in the near field;
   far-field Llama forward is finite and cached single-token decode matches full
@@ -80,10 +81,12 @@ attention plugins.
 - **Reference pure-PyTorch scorer:** no FlashAttention-3 split near/far kernels,
   no reduced-band key storage, and O(B·H·Q·K·d/2) band loop; not optimized for
   long contexts.
-- **Cached positions assumption:** custom attention path derives cached key
-  positions as `0..cached_len-1`; sliding-window eviction or prefix-cache
-  position offsets are not supported (full-attention only). Hybrid
-  linear-attention architectures are not present in SnapMind.
+- **Cached positions assumption:** custom attention path supports batched
+  `(batch, query_length)` query positions, but derives cached key positions as
+  `0..cached_len-1`; sliding-window eviction or prefix-cache position offsets
+  are not supported (full-attention only). Mistral LoFaR therefore rejects
+  positive `window_size` values. Hybrid linear-attention architectures are not
+  present in SnapMind.
 - Defaults are model-specific; `training_length` must be set to the model's
   training window for Eq. 8 and sweep/search values from Table 7 are not
   automatically inferred from checkpoints.

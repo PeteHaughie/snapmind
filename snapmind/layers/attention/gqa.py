@@ -83,19 +83,34 @@ class GroupedQueryAttention(AttentionABC):
             if compute_scores is None:
                 raise TypeError("custom PE must implement compute_attention_scores")
             q_len = int(q.shape[-2])
+            batch = int(q.shape[0])
             device = q.device
             if position_ids is not None:
-                q_positions = position_ids.reshape(-1).to(device=device, dtype=torch.long)
-                if q_positions.numel() != q_len:
-                    raise ValueError("position_ids length must match query length")
+                q_positions = position_ids.to(device=device, dtype=torch.long)
+                if q_positions.ndim == 1:
+                    if q_positions.numel() != q_len:
+                        raise ValueError("position_ids length must match query length")
+                    q_positions = q_positions.unsqueeze(0).expand(batch, q_len)
+                elif q_positions.ndim == 2:
+                    if q_positions.shape[1] != q_len or q_positions.shape[0] not in (1, batch):
+                        raise ValueError("position_ids must have shape (batch, query_length)")
+                    if q_positions.shape[0] == 1:
+                        q_positions = q_positions.expand(batch, q_len)
+                else:
+                    raise ValueError("position_ids must be 1-D or 2-D")
             else:
-                q_positions = torch.arange(cached_len, cached_len + q_len, device=device)
+                q_positions = (
+                    torch.arange(cached_len, cached_len + q_len, device=device)
+                    .unsqueeze(0)
+                    .expand(batch, q_len)
+                )
             if cached_len == 0:
                 key_positions = q_positions
             else:
-                key_positions = torch.cat(
-                    [torch.arange(cached_len, device=device), q_positions], dim=0
+                cached_positions = (
+                    torch.arange(cached_len, device=device).unsqueeze(0).expand(batch, cached_len)
                 )
+                key_positions = torch.cat([cached_positions, q_positions], dim=1)
             logits = compute_scores(q, k, q_positions, key_positions)
             attn = logits * scale
         else:

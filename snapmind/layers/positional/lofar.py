@@ -60,7 +60,8 @@ def lofar_attention_logits(
     """Compute LoFaR attention logits ``(B, H, Q, K)`` for one attention layer.
 
     ``q`` and ``k`` are *unrotated* queries/keys of shape ``(B, H, Q, d)`` and
-    ``(B, H, K, d)``.  Positions are 1-D integer tensors of length Q and K.
+    ``(B, H, K, d)``.  Positions may be 1-D integer tensors shared across the
+    batch or 2-D tensors ``(B, Q)`` / ``(B, K)`` (with batch size 1 broadcast).
     The returned logits are unscaled (the attention layer divides by sqrt(d)).
     """
     if q.ndim != 4 or k.ndim != 4:
@@ -85,21 +86,38 @@ def lofar_attention_logits(
     out_dtype = q.dtype
     work_dtype = torch.float64 if q.dtype == torch.float64 else torch.float32
     device = q.device
+    batch = int(q.shape[0])
     qw = q.to(dtype=work_dtype)
     kw = k.to(dtype=work_dtype)
-    qp = query_positions.to(device=device, dtype=torch.long).reshape(-1)
-    kp = key_positions.to(device=device, dtype=torch.long).reshape(-1)
-    if qp.numel() != q.shape[2]:
-        raise ValueError("query_positions length must match q sequence length")
-    if kp.numel() != k.shape[2]:
-        raise ValueError("key_positions length must match k sequence length")
+
+    def _broadcast_positions(pos: torch.Tensor, length: int, name: str) -> torch.Tensor:
+        prepared = pos.to(device=device, dtype=torch.long)
+        if prepared.ndim == 1:
+            if prepared.numel() != length:
+                raise ValueError(f"{name} length must match sequence length")
+            return prepared.unsqueeze(0).expand(batch, length)
+        if prepared.ndim == 2:
+            if prepared.shape[1] != length:
+                raise ValueError(f"{name} length must match sequence length")
+            if prepared.shape[0] == 1:
+                return prepared.expand(batch, length)
+            if prepared.shape[0] != batch:
+                raise ValueError(f"{name} batch dimension must be 1 or batch size")
+            return prepared
+        raise ValueError(f"{name} must be 1-D or 2-D")
+
+    qp = _broadcast_positions(query_positions, q.shape[2], "query_positions")
+    kp = _broadcast_positions(key_positions, k.shape[2], "key_positions")
 
     freqs = lofar_frequencies(dim, theta, device, work_dtype)
-    delta = (qp.unsqueeze(1) - kp.unsqueeze(0)).to(dtype=work_dtype)  # (Q, K)
-    high_true = torch.zeros(q.shape[0], q.shape[1], q.shape[2], k.shape[2], device=device, dtype=work_dtype)
+    delta = (qp.unsqueeze(2) - kp.unsqueeze(1)).to(dtype=work_dtype)  # (B, Q, K)
+    high_true = torch.zeros(batch, q.shape[1], q.shape[2], k.shape[2], device=device, dtype=work_dtype)
     low_true = torch.zeros_like(high_true)
     low_fixed = torch.zeros_like(high_true)
     fixed_distance = float(config.window_near)
+    fixed_angles = freqs * fixed_distance
+    fixed_cos = torch.cos(fixed_angles)
+    fixed_sin = torch.sin(fixed_angles)
 
     for j in range(half):
         q1 = qw[..., j]
@@ -109,31 +127,28 @@ def lofar_attention_logits(
         a = torch.einsum("bhq,bhk->bhqk", q1, k1) + torch.einsum("bhq,bhk->bhqk", q2, k2)
         b = torch.einsum("bhq,bhk->bhqk", q2, k1) - torch.einsum("bhq,bhk->bhqk", q1, k2)
         theta_j = freqs[j]
-        angle = delta * theta_j
+        angle = (delta * theta_j).unsqueeze(1)  # (B, 1, Q, K)
         band_true = a * torch.cos(angle) - b * torch.sin(angle)
         if j < config.first_low_band:
             high_true = high_true + band_true
         else:
             low_true = low_true + band_true
-            fixed_angle = fixed_distance * float(theta_j.item())
-            cval = math.cos(fixed_angle)
-            sval = math.sin(fixed_angle)
-            low_fixed = low_fixed + (a * cval - b * sval)
+            low_fixed = low_fixed + (a * fixed_cos[j] - b * fixed_sin[j])
 
     full_logits = high_true + low_true
     sink_logits = high_true + low_fixed
 
-    near_mask = (qp.unsqueeze(1) - kp.unsqueeze(0)) <= config.window_near  # (Q, K)
-    sink_keys = kp < config.num_sinks  # (K,)
-    near_b = near_mask.unsqueeze(0).unsqueeze(0)
-    sink_k_b = sink_keys.unsqueeze(0).unsqueeze(0).unsqueeze(0)  # (1,1,1,K)
+    near_mask = (qp.unsqueeze(2) - kp.unsqueeze(1)) <= config.window_near  # (B, Q, K)
+    sink_keys = kp < config.num_sinks  # (B, K)
+    near_b = near_mask.unsqueeze(1)  # (B, 1, Q, K)
+    sink_k_b = sink_keys[:, None, None, :]  # (B, 1, 1, K)
 
     # Sink reference b(m): maximum logit over causal sink keys, using the
     # sink's own scoring rule (near field full RoPE; far sink special).
     sink_scores = torch.where(near_b, full_logits, sink_logits)
-    causal_sink = sink_keys.unsqueeze(0) & (kp.unsqueeze(0) <= qp.unsqueeze(1))  # (Q, K)
+    causal_sink = sink_keys.unsqueeze(1) & (kp.unsqueeze(1) <= qp.unsqueeze(2))  # (B, Q, K)
     masked_sink = torch.where(
-        causal_sink.unsqueeze(0).unsqueeze(0),
+        causal_sink.unsqueeze(1),
         sink_scores,
         torch.full_like(sink_scores, float("-inf")),
     )
@@ -142,8 +157,8 @@ def lofar_attention_logits(
 
     lambda_m = lofar_length_scale(
         qp, strength_c=config.strength_c, training_length=config.training_length
-    ).to(device=device, dtype=work_dtype)  # (Q,)
-    lambda_view = lambda_m.unsqueeze(0).unsqueeze(0).unsqueeze(-1)  # (1,1,Q,1)
+    ).to(device=device, dtype=work_dtype)  # (B, Q)
+    lambda_view = lambda_m.unsqueeze(1).unsqueeze(-1)  # (B, 1, Q, 1)
     pivot = b_ref.unsqueeze(-1) - float(config.offset_delta) * math.sqrt(float(dim))
     far_scaled = pivot + lambda_view * (low_fixed - pivot)
 

@@ -236,6 +236,48 @@ class TestLoFARMath:
         # Query within training length (m=2) lambda=1, offset has no effect
         assert torch.allclose(l0[:, :, 2:3, :], l1[:, :, 2:3, :], atol=1e-10)
 
+    def test_batched_positions_match_independent_batches(self):
+        q, k = make_qk(seed=7, B=2, H=2, Q=5, K=5, d=8)
+        positions = torch.stack([torch.arange(5), torch.tensor([0, 1, 2, 3, 8])])
+        cfg = LoFARConfig(
+            window_near=2,
+            first_low_band=1,
+            strength_c=2.0,
+            offset_delta=1.0,
+            num_sinks=2,
+            training_length=4,
+        )
+        logits = lofar_attention_logits(q, k, positions, positions, cfg, theta=10000.0)
+        assert logits.shape == (2, 2, 5, 5)
+        for b in range(2):
+            single = lofar_attention_logits(q[b : b + 1], k[b : b + 1], positions[b], positions[b], cfg)
+            assert torch.allclose(logits[b : b + 1], single, atol=1e-10)
+        broadcast = lofar_attention_logits(q, k, positions[0:1], positions[0:1], cfg)
+        for b in range(2):
+            single = lofar_attention_logits(q[b : b + 1], k[b : b + 1], positions[0], positions[0], cfg)
+            assert torch.allclose(broadcast[b : b + 1], single, atol=1e-10)
+        with pytest.raises(ValueError):
+            lofar_attention_logits(q, k, positions[:1].expand(3, 5), positions, cfg)
+
+    def test_logits_avoid_host_item_sync(self, monkeypatch):
+        q, k = make_qk(seed=8, B=1, H=2, Q=6, K=6, d=8)
+        pos = torch.arange(6)
+        cfg = LoFARConfig(
+            window_near=2,
+            first_low_band=1,
+            strength_c=1.0,
+            offset_delta=2.0,
+            num_sinks=1,
+            training_length=4,
+        )
+
+        def forbidden_item(self):
+            raise AssertionError("unexpected tensor.item() host synchronization")
+
+        monkeypatch.setattr(torch.Tensor, "item", forbidden_item)
+        logits = lofar_attention_logits(q, k, pos, pos, cfg, theta=10000.0)
+        assert torch.isfinite(logits).all()
+
     def test_dtype_preserved(self):
         cfg = LoFARConfig(window_near=2, first_low_band=1, num_sinks=1, training_length=4)
         pos = torch.arange(6)
@@ -291,6 +333,78 @@ class TestLoFARModelIntegration:
             out_lofar = lofar_model(tokens)
         assert out_lofar.shape == out_rope.shape
         assert torch.allclose(out_lofar, out_rope, atol=1e-4)
+
+    def test_gqa_batched_position_ids_with_lofar(self):
+        from snapmind.layers.attention.gqa import GroupedQueryAttention
+
+        pe = LoFARPositionalEncoding(
+            dim=8,
+            max_seq_len=32,
+            theta=10000.0,
+            config=LoFARConfig(
+                window_near=2,
+                first_low_band=1,
+                strength_c=1.0,
+                offset_delta=0.5,
+                num_sinks=1,
+                training_length=4,
+            ),
+        )
+        attn = GroupedQueryAttention(d_model=16, n_heads=2, n_kv_heads=1, pe=pe)
+        torch.manual_seed(0)
+        x = torch.randn(2, 5, 16)
+        positions = torch.stack([torch.arange(5), torch.tensor([0, 1, 2, 3, 8])])
+        with torch.no_grad():
+            out_batched, _ = attn(x, position_ids=positions)
+            for b in range(2):
+                out_single, _ = attn(x[b : b + 1], position_ids=positions[b : b + 1])
+                assert torch.allclose(out_batched[b : b + 1], out_single, atol=1e-5)
+
+            shared = attn(x, position_ids=torch.arange(5))
+            assert shared[0].shape == (2, 5, 16)
+
+            kv_cache = {"k": None, "v": None}
+            attn(x[:, :4], kv_cache=kv_cache, position_ids=positions[:, :4])
+            decode_out, _ = attn(x[:, 4:5], kv_cache=kv_cache, position_ids=positions[:, 4:5])
+            full_out, _ = attn(x, position_ids=positions)
+            assert torch.allclose(decode_out, full_out[:, 4:5], atol=1e-5)
+
+    def test_mistral_lofar_rejects_positive_window_size(self):
+        from snapmind.models.mistral import MistralModel
+
+        lofar_config = LoFARConfig(
+            window_near=2,
+            first_low_band=1,
+            strength_c=1.0,
+            offset_delta=0.5,
+            num_sinks=1,
+            training_length=4,
+        )
+        kwargs = dict(
+            model_type="mistral",
+            d_model=32,
+            n_heads=4,
+            n_kv_heads=2,
+            n_layers=1,
+            d_ff=64,
+            vocab_size=64,
+            max_seq_len=32,
+            norm_eps=1e-5,
+            attention_type="gqa",
+            pe_type="lofar",
+            norm_type="rmsnorm",
+            activation_type="silu",
+            kv_cache_type="sliding_window",
+            rope_theta=10000.0,
+            lofar_config=lofar_config,
+        )
+        with pytest.raises(ValueError, match="window_size=0"):
+            MistralModel(ModelConfig(**kwargs, window_size=4))
+        model = MistralModel(ModelConfig(**kwargs, window_size=0)).eval()
+        tokens = torch.tensor([[1, 2, 3, 4]], dtype=torch.long)
+        with torch.no_grad():
+            logits = model(tokens)
+        assert logits.shape == (1, 4, 64)
 
     def test_far_field_lofar_model_runs_and_cache_matches_full(self):
         torch.manual_seed(1)

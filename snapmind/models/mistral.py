@@ -92,6 +92,10 @@ class MistralModel(BaseModelABC):
         head_dim = config.head_dim if config.head_dim is not None else config.d_model // config.n_heads
         self.pe: RotaryPositionalEncoding | LoFARPositionalEncoding
         if config.pe_type == "lofar":
+            if self.window_size > 0:
+                raise ValueError(
+                    "LoFaR on Mistral requires window_size=0; sliding-window eviction is not supported"
+                )
             self.pe = LoFARPositionalEncoding(
                 dim=head_dim,
                 max_seq_len=config.max_seq_len,

@@ -54,6 +54,10 @@
 - Offset δ implemented as pivot `b - δ√d` in Eq. 7 (interpretation of paper
   wording; paper also quotes a far-logit shift of δ(λ-1) nats).
 - Cached key positions assume contiguous positions starting at 0 and no
-  eviction; hybrid linear-attention/sliding-window layer support not added.
+  eviction; batched ``(B, Q)`` query positions are supported per batch, but
+  cached prefixes still share positions ``0..cached_len-1``. Mistral LoFaR
+  rejects positive ``window_size`` because sliding eviction would invalidate
+  absolute key positions. Fixed-angle LoFaR trigonometry is computed on-device
+  without per-band host synchronization.
 - `training_length` is a config knob defaulting to 4096 rather than inferred.
 - No paper repository code executed; no model weights downloaded.
