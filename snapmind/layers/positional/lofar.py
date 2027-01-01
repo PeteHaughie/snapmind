@@ -56,12 +56,15 @@ def lofar_attention_logits(
     config: LoFARConfig,
     *,
     theta: float = 10000.0,
+    mask: torch.Tensor | None = None,
 ) -> torch.Tensor:
     """Compute LoFaR attention logits ``(B, H, Q, K)`` for one attention layer.
 
     ``q`` and ``k`` are *unrotated* queries/keys of shape ``(B, H, Q, d)`` and
     ``(B, H, K, d)``.  Positions may be 1-D integer tensors shared across the
     batch or 2-D tensors ``(B, Q)`` / ``(B, K)`` (with batch size 1 broadcast).
+    ``mask`` is an optional additive attention mask (``-inf`` entries masked);
+    masked sink keys are excluded from the sink-reference maximum.
     The returned logits are unscaled (the attention layer divides by sqrt(d)).
     """
     if q.ndim != 4 or k.ndim != 4:
@@ -143,12 +146,22 @@ def lofar_attention_logits(
     near_b = near_mask.unsqueeze(1)  # (B, 1, Q, K)
     sink_k_b = sink_keys[:, None, None, :]  # (B, 1, 1, K)
 
-    # Sink reference b(m): maximum logit over causal sink keys, using the
-    # sink's own scoring rule (near field full RoPE; far sink special).
+    # Sink reference b(m): maximum logit over causal, unmasked sink keys,
+    # using the sink's own scoring rule (near field full RoPE; far sink special).
     sink_scores = torch.where(near_b, full_logits, sink_logits)
     causal_sink = sink_keys.unsqueeze(1) & (kp.unsqueeze(1) <= qp.unsqueeze(2))  # (B, Q, K)
+    sink_visible = causal_sink.unsqueeze(1)  # (B, 1, Q, K)
+    if mask is not None:
+        mask_b = mask.to(device=device)
+        if mask_b.ndim == 2:
+            mask_b = mask_b.unsqueeze(0).unsqueeze(0)
+        elif mask_b.ndim == 3:
+            mask_b = mask_b.unsqueeze(1)
+        elif mask_b.ndim != 4:
+            raise ValueError("mask must be 2-D, 3-D, or 4-D")
+        sink_visible = sink_visible & torch.isfinite(mask_b)
     masked_sink = torch.where(
-        causal_sink.unsqueeze(1),
+        sink_visible,
         sink_scores,
         torch.full_like(sink_scores, float("-inf")),
     )
@@ -226,9 +239,10 @@ class LoFARPositionalEncoding(PositionalEncodingABC):
         k: torch.Tensor,
         query_positions: torch.Tensor,
         key_positions: torch.Tensor,
+        mask: torch.Tensor | None = None,
     ) -> torch.Tensor:
         return lofar_attention_logits(
-            q, k, query_positions, key_positions, self.config, theta=self.theta
+            q, k, query_positions, key_positions, self.config, theta=self.theta, mask=mask
         )
 
 

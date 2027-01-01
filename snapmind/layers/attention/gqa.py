@@ -111,7 +111,7 @@ class GroupedQueryAttention(AttentionABC):
                     torch.arange(cached_len, device=device).unsqueeze(0).expand(batch, cached_len)
                 )
                 key_positions = torch.cat([cached_positions, q_positions], dim=1)
-            logits = compute_scores(q, k, q_positions, key_positions)
+            logits = compute_scores(q, k, q_positions, key_positions, mask=mask)
             attn = logits * scale
         else:
             attn = torch.matmul(q, k.transpose(-2, -1)) * scale

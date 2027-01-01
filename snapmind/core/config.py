@@ -24,7 +24,7 @@ class LoFARConfig:
     """Far-field pivot offset delta (paper: pivot b(m) - delta * sqrt(d))."""
     num_sinks: int = 128
     """Number of leading sink tokens n_s used as the logit reference."""
-    training_length: int = 4096
+    training_length: int = 8192
     """Model training window L used in lambda(m) = 1 + c(max(1, ln m / ln L) - 1)."""
 
 

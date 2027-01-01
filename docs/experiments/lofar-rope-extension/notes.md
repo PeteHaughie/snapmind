@@ -59,5 +59,6 @@
   rejects positive ``window_size`` because sliding eviction would invalidate
   absolute key positions. Fixed-angle LoFaR trigonometry is computed on-device
   without per-band host synchronization.
-- `training_length` is a config knob defaulting to 4096 rather than inferred.
+- `training_length` is a config knob defaulting to 8192 (Llama-3-8B training
+  window) rather than inferred from checkpoints.
 - No paper repository code executed; no model weights downloaded.

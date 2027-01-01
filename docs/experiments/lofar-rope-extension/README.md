@@ -30,7 +30,7 @@ attention plugins.
   - `strength_c=1.0` (c in Eq. 8; Llama-3-8B)
   - `offset_delta=2.0` (δ offset; Llama-3-8B)
   - `num_sinks=128` (n_s first tokens)
-  - `training_length=4096` (L in Eq. 8; model training window)
+  - `training_length=8192` (L in Eq. 8; Llama-3-8B training window)
   - Paper model-specific settings from Table 7: OLMo-2-7B (768, 32, c=2, δ=-2),
     Llama-3-8B (1024, 32, c=1, δ=2), Qwen3-8B (4096, 36, c=2, δ=0),
     Qwen3-235B-A22B (4096, 35, c=3, δ=0), Gemma-2-9B (4096, 100, c=5, δ=0),

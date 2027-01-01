@@ -76,6 +76,9 @@ class TestLoFARContract:
         with pytest.raises(ValueError):
             LoFARPositionalEncoding(**kwargs)
 
+    def test_default_training_length_matches_llama3_8b(self):
+        assert LoFARConfig().training_length == 8192
+
     def test_logits_validation(self):
         cfg = LoFARConfig(window_near=2, first_low_band=1, num_sinks=1, training_length=4)
         q, k = make_qk(Q=4, K=4)
@@ -259,6 +262,39 @@ class TestLoFARMath:
         with pytest.raises(ValueError):
             lofar_attention_logits(q, k, positions[:1].expand(3, 5), positions, cfg)
 
+    def test_masked_sink_excluded_from_pivot_maximum(self):
+        q = torch.ones(1, 1, 5, 4, dtype=torch.float64)
+        k = torch.zeros(1, 1, 5, 4, dtype=torch.float64)
+        k[:, :, 1, :] = 1.0  # sink key 1 has a higher score than sink key 0
+        positions = torch.arange(5)
+        cfg = LoFARConfig(
+            window_near=1,
+            first_low_band=0,
+            strength_c=2.0,
+            offset_delta=0.0,
+            num_sinks=2,
+            training_length=2,
+        )
+        mask = torch.zeros(5, 5, dtype=torch.float64)
+        mask[:, 1] = float("-inf")
+        logits = lofar_attention_logits(q, k, positions, positions, cfg, mask=mask)
+        perturbed_k = k.clone()
+        perturbed_k[:, :, 1, :] *= 2.0
+        logits_perturbed = lofar_attention_logits(
+            q, perturbed_k, positions, positions, cfg, mask=mask
+        )
+        # Query 4, far non-sink key 2 uses the sink pivot, which must ignore
+        # the masked sink key 1.
+        assert torch.allclose(logits[:, :, 4, 2], logits_perturbed[:, :, 4, 2], atol=1e-12)
+        scale = 4**-0.5
+        weights = torch.softmax(logits * scale + mask, dim=-1)
+        weights_perturbed = torch.softmax(logits_perturbed * scale + mask, dim=-1)
+        assert torch.allclose(weights, weights_perturbed, atol=1e-12)
+        # Without the mask, the same perturbation changes the pivot and far score.
+        unmasked = lofar_attention_logits(q, k, positions, positions, cfg)
+        unmasked_perturbed = lofar_attention_logits(q, perturbed_k, positions, positions, cfg)
+        assert not torch.allclose(unmasked[:, :, 4, 2], unmasked_perturbed[:, :, 4, 2])
+
     def test_logits_avoid_host_item_sync(self, monkeypatch):
         q, k = make_qk(seed=8, B=1, H=2, Q=6, K=6, d=8)
         pos = torch.arange(6)
@@ -368,6 +404,39 @@ class TestLoFARModelIntegration:
             decode_out, _ = attn(x[:, 4:5], kv_cache=kv_cache, position_ids=positions[:, 4:5])
             full_out, _ = attn(x, position_ids=positions)
             assert torch.allclose(decode_out, full_out[:, 4:5], atol=1e-5)
+
+    def test_gqa_passes_mask_to_lofar_scorer(self):
+        from snapmind.layers.attention.gqa import GroupedQueryAttention
+
+        class SpyLoFAR(LoFARPositionalEncoding):
+            def __init__(self) -> None:
+                super().__init__(
+                    dim=8,
+                    max_seq_len=32,
+                    theta=10000.0,
+                    config=LoFARConfig(
+                        window_near=2,
+                        first_low_band=1,
+                        strength_c=1.0,
+                        offset_delta=0.5,
+                        num_sinks=1,
+                        training_length=4,
+                    ),
+                )
+                self.seen_mask: torch.Tensor | None = None
+
+            def compute_attention_scores(self, q, k, query_positions, key_positions, mask=None):
+                self.seen_mask = mask
+                return super().compute_attention_scores(
+                    q, k, query_positions, key_positions, mask=mask
+                )
+
+        pe = SpyLoFAR()
+        attn = GroupedQueryAttention(d_model=16, n_heads=2, n_kv_heads=1, pe=pe)
+        x = torch.randn(1, 4, 16)
+        mask = torch.zeros(4, 4)
+        attn(x, mask=mask)
+        assert pe.seen_mask is mask
 
     def test_mistral_lofar_rejects_positive_window_size(self):
         from snapmind.models.mistral import MistralModel
